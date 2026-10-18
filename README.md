@@ -1,0 +1,14 @@
+# Labyrinth Solver
+
+Design and implementation of a computer vision-based system to guide a marble through a motorized tilting maze using exclusively classical computer vision techniques.
+
+Project for the course *Visión por Computador*, Master's in Automatics and Robotics (ETSII, UPM).
+
+## Team Members
+
+- **Catalina Morán** – Project Manager ([@keta-mc](https://github.com/keta-mc))
+- **Luis Gómez** – Integration Manager (Vision) ([@luisgetino03](https://github.com/luisgetino03))
+- **Belén Corvillo** – Integration Manager (Robotics)
+- **Juan Martínez** – Documentation Manager ([@jmkaz16](https://github.com/jmkaz16))
+- **Alejandro Castro** – Programming Manager ([@acastrog-13](https://github.com/acastrog-13))
+- **Marta Barroso** – Validation & Testing Manager
