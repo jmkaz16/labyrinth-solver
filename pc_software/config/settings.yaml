@@ -40,3 +40,4 @@ serial:
   port: "COM3"
   baud_rate: 115200
   timeout_comm: 50
+  units_per_deg: 10.0   # PROVISIONAL: firmware units per degree of real board tilt (measure on the platform)
