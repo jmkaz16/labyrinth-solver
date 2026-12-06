@@ -1,39 +1,145 @@
-#include "Stewart.h"
+#include "stewart.h"
+#include <Wire.h>
 
-void Stewart::init(int pin1, int pin2, int pin3, int pin4, int pin5, int pin6) {
-  Servo1.attach(pin1);
-  Servo2.attach(pin2);
-  Servo3.attach(pin3);
-  Servo4.attach(pin4);
-  Servo5.attach(pin5);
-  Servo6.attach(pin6);
+// -----------------------------------------------------------------------------
+//  PcaServo (antes pca_servo.cpp)
+// -----------------------------------------------------------------------------
+void PcaServo::attach(Adafruit_PWMServoDriver *driver, uint8_t channel, int offsetUs) {
+  pwm = driver;
+  ch = channel;
+  offset = offsetUs;
+}
+
+void PcaServo::write(int angle) {
+  writeTenths(constrain(angle, 0, 180) * 10);
+}
+
+void PcaServo::writeTenths(int angle10) {
+  if (!pwm) return;
+  angle10 = constrain(angle10, 0, 1800);
+  lastAngle = (angle10 + 5) / 10;
+  // Misma conversion que la libreria Servo: 0..180 grados -> MIN..MAX us
+  const long us = map(angle10, 0, 1800, SERVO_MIN_US, SERVO_MAX_US) + offset;
+  pwm->writeMicroseconds(ch, (uint16_t)constrain(us, SERVO_MIN_US, SERVO_MAX_US));
+}
+
+void PcaServo::detach() {
+  if (!pwm) return;
+  pwm->setPWM(ch, 0, 4096);  // salida siempre a 0: sin pulsos
 }
 
 
+// -----------------------------------------------------------------------------
+//  Inicializacion: lo unico distinto del original (PCA9685 en vez de pines)
+// -----------------------------------------------------------------------------
+void Stewart::init(int maxTilt) {
+  this->maxTilt = maxTilt;
+
+  pwm.begin();
+  Wire.setClock(400000);
+  pwm.setOscillatorFrequency(PCA9685_OSC_HZ);
+  pwm.setPWMFreq(SERVO_FREQ_HZ);
+  delay(10);
+
+  Servo1.attach(&pwm, SERVO_CH[0], SERVO_OFFSET_US[0]);
+  Servo2.attach(&pwm, SERVO_CH[1], SERVO_OFFSET_US[1]);
+  Servo3.attach(&pwm, SERVO_CH[2], SERVO_OFFSET_US[2]);
+  Servo4.attach(&pwm, SERVO_CH[3], SERVO_OFFSET_US[3]);
+  Servo5.attach(&pwm, SERVO_CH[4], SERVO_OFFSET_US[4]);
+  Servo6.attach(&pwm, SERVO_CH[5], SERVO_OFFSET_US[5]);
+
+  off();  // al arrancar, servos sin senal (como con la libreria Servo)
+}
+
+// -----------------------------------------------------------------------------
+//  Utilidades anadidas
+// -----------------------------------------------------------------------------
+void Stewart::writeServo(int n, int angle) {
+  switch (n) {
+    case 1: Servo1.write(angle); break;
+    case 2: Servo2.write(angle); break;
+    case 3: Servo3.write(angle); break;
+    case 4: Servo4.write(angle); break;
+    case 5: Servo5.write(angle); break;
+    case 6: Servo6.write(angle); break;
+  }
+}
+
+int Stewart::readServo(int n) {
+  switch (n) {
+    case 1: return Servo1.read();
+    case 2: return Servo2.read();
+    case 3: return Servo3.read();
+    case 4: return Servo4.read();
+    case 5: return Servo5.read();
+    case 6: return Servo6.read();
+  }
+  return -1;
+}
+
+void Stewart::off() {
+  Servo1.detach();
+  Servo2.detach();
+  Servo3.detach();
+  Servo4.detach();
+  Servo5.detach();
+  Servo6.detach();
+}
+
+// -----------------------------------------------------------------------------
+//  Codigo original (stewart.cpp del equipo / MDN.SP de Jorge Medina)
+// -----------------------------------------------------------------------------
+// pitch/roll de -90..90 -> giro del servo en DECIMAS de grado (-maxTilt..maxTilt).
+// Equivale al map(...) original, pero con decimas para que pasos de 1 se noten.
+int Stewart::scale10(int v) {
+  v = constrain(v, -90, 90);
+  return (int)((long)v * maxTilt * 10 / 90);
+}
+
+// Escribe los 6 servos alrededor de 90 (en decimas), saturando a 90 +- maxTilt.
+void Stewart::writeAround90(int d1, int d2, int d3, int d4, int d5, int d6) {
+  const int lo = (90 - maxTilt) * 10, hi = (90 + maxTilt) * 10;
+  Servo1.writeTenths(constrain(900 + d1, lo, hi));
+  Servo2.writeTenths(constrain(900 + d2, lo, hi));
+  Servo3.writeTenths(constrain(900 + d3, lo, hi));
+  Servo4.writeTenths(constrain(900 + d4, lo, hi));
+  Servo5.writeTenths(constrain(900 + d5, lo, hi));
+  Servo6.writeTenths(constrain(900 + d6, lo, hi));
+}
+
 void Stewart::moveSmooth(int pitch, int roll) {
-  //pitch negativo -- adelante
-  pitch = constrain(pitch, -90, 90);
-  roll  = constrain(roll, -90, 90);
+  // DESPLAZA la plataforma en x/y (no la inclina). Reparto original:
+  //    MoveFront:  S1(-), S2(-), S3(-), S4(+), S5(+), S6(+)
+  //    TurnRight:  S1(-), S2(0), S3(+), S4(+), S5(0), S6(-)
+  //  pitch negativo -- adelante      roll positivo -- derecha
+  int deltaPitch = -scale10(pitch);   // = map(pitch, 90, -90, -maxTilt, maxTilt)
+  int deltaRoll  =  scale10(roll);    // = map(roll, -90, 90, -maxTilt, maxTilt)
 
-  int deltaPitch = map(pitch, 90, -90, -maxTilt, maxTilt);
-  int deltaRoll  = map(roll, -90, 90, -maxTilt, maxTilt);
+  writeAround90(-deltaPitch - deltaRoll,
+                -deltaPitch,
+                -deltaPitch + deltaRoll,
+                 deltaPitch + deltaRoll,
+                 deltaPitch,
+                 deltaPitch - deltaRoll);
+}
 
-  // 3. Combinamos ambos ejes respetando la polaridad de cada servo de tu plataforma:
-  //    MoveFront original:  S1(-), S2(-), S3(-), S4(+), S5(+), S6(+)
-  //    TurnRight original:  S1(-), S2(0), S3(+), S4(+), S5(0), S6(-)
-  int s1 = constrain(90 - deltaPitch - deltaRoll, 90 - maxTilt, 90 + maxTilt);
-  int s2 = constrain(90 - deltaPitch,             90 - maxTilt, 90 + maxTilt);
-  int s3 = constrain(90 - deltaPitch + deltaRoll, 90 - maxTilt, 90 + maxTilt);
-  int s4 = constrain(90 + deltaPitch + deltaRoll, 90 - maxTilt, 90 + maxTilt);
-  int s5 = constrain(90 + deltaPitch,             90 - maxTilt, 90 + maxTilt);
-  int s6 = constrain(90 + deltaPitch - deltaRoll, 90 - maxTilt, 90 + maxTilt);
+void Stewart::tiltSmooth(int pitch, int roll) {
+  // INCLINA la plataforma. Mismo reparto que moveSmooth pero con los patrones
+  // de inclinacion originales:
+  //    TiltBack  (pitch +):  S1(+), S2(+), S3(-), S4(+), S5(-), S6(-)
+  //    TiltRight (roll  +):  S1(+), S2(-), S3(+), S4(+), S5(-), S6(+)
+  //  pitch negativo -- se inclina hacia delante (TiltForward)
+  //  roll  negativo -- se inclina a la izquierda (TiltLeft)
+  // Con maxTilt = 45, tiltSmooth(90, 0) es exactamente TiltBack().
+  int dP = scale10(pitch);
+  int dR = scale10(roll);
 
-  Servo1.write(s1);
-  Servo2.write(s2);
-  Servo3.write(s3);
-  Servo4.write(s4);
-  Servo5.write(s5);
-  Servo6.write(s6);
+  writeAround90( dP + dR,
+                 dP - dR,
+                -dP + dR,
+                 dP + dR,
+                -dP - dR,
+                -dP + dR);
 }
 
 void Stewart::movePlatform(int x, int y) {
@@ -46,18 +152,18 @@ void Stewart::movePlatform(int x, int y) {
   else if ((x >= 0 && x <= 60) && (y >= 120 && y <= 180))
     Quadrant4();
   else if (x >= 0 && x < 60)
-    MoveBack();  
+    MoveBack();
   else if (x > 120 && x <= 180)
     MoveFront();
   else if (y >= 0 && y < 60)
-    TurnLeft();  
+    TurnLeft();
   else if (y > 120 && y <= 180)
     TurnRight();
   else
     HomePosition();
 }
 
-void Stewart::HomePosition() { 
+void Stewart::HomePosition() {
   Servo1.write(90);
   Servo2.write(90);
   Servo3.write(90);
@@ -66,26 +172,28 @@ void Stewart::HomePosition() {
   Servo6.write(90);
 }
 
+// OJO: en nuestro montaje Up y Down salian al reves que en el original,
+// asi que se han intercambiado los angulos.
 void Stewart::DownPosition() {
-  Servo1.write(180);  
-  Servo2.write(0);
-  Servo3.write(180);
-  Servo4.write(0);
-  Servo5.write(180);   
-  Servo6.write(0);
-}
-
-void Stewart::UpPosition() {
   Servo1.write(0);
   Servo2.write(180);
-  Servo4.write(180);
   Servo3.write(0);
+  Servo4.write(180);
   Servo5.write(0);
   Servo6.write(180);
 }
 
+void Stewart::UpPosition() {
+  Servo1.write(180);
+  Servo2.write(0);
+  Servo3.write(180);
+  Servo4.write(0);
+  Servo5.write(180);
+  Servo6.write(0);
+}
+
 void Stewart::TurnLeft() {
-  Servo1.write(135); 
+  Servo1.write(135);
   Servo2.write(90);
   Servo3.write(45);
   Servo4.write(45);
@@ -94,7 +202,7 @@ void Stewart::TurnLeft() {
 }
 
 void Stewart::TurnRight() {
-  Servo1.write(45); 
+  Servo1.write(45);
   Servo2.write(90);
   Servo3.write(135);
   Servo4.write(135);
@@ -102,8 +210,8 @@ void Stewart::TurnRight() {
   Servo6.write(45);
 }
 
-void Stewart::MoveBack() { 
-  Servo1.write(135); 
+void Stewart::MoveBack() {
+  Servo1.write(135);
   Servo2.write(135);
   Servo3.write(135);
   Servo4.write(45);
@@ -111,8 +219,8 @@ void Stewart::MoveBack() {
   Servo6.write(45);
 }
 
-void Stewart::MoveFront() {   
-  Servo1.write(45); 
+void Stewart::MoveFront() {
+  Servo1.write(45);
   Servo2.write(45);
   Servo3.write(45);
   Servo4.write(135);
@@ -120,10 +228,10 @@ void Stewart::MoveFront() {
   Servo6.write(135);
 }
 
-void Stewart::TiltBack() { 
+void Stewart::TiltBack() {
   Servo1.write(135);
   Servo2.write(135);
-  Servo3.write(45); 
+  Servo3.write(45);
   Servo4.write(135);
   Servo5.write(45);
   Servo6.write(45);
@@ -139,7 +247,7 @@ void Stewart::RotateRight() {
 }
 
 void Stewart::RotateLeft() {
-  Servo1.write(45); 
+  Servo1.write(45);
   Servo2.write(45);
   Servo3.write(45);
   Servo4.write(45);
@@ -149,12 +257,12 @@ void Stewart::RotateLeft() {
 
 void Stewart::L_R_Rotate() {
   RotateLeft();
-  delay(200);
+  delay(SEQ_DELAY);
   RotateRight();
 }
 
-void Stewart::TiltForward() {  
-  Servo1.write(45); 
+void Stewart::TiltForward() {
+  Servo1.write(45);
   Servo2.write(45);
   Servo4.write(45);
   Servo3.write(145);
@@ -163,7 +271,7 @@ void Stewart::TiltForward() {
 }
 
 void Stewart::TiltLeft() {
-  Servo1.write(45); 
+  Servo1.write(45);
   Servo2.write(135);
   Servo3.write(45);
   Servo4.write(45);
@@ -172,7 +280,7 @@ void Stewart::TiltLeft() {
 }
 
 void Stewart::TiltRight() {
-  Servo1.write(135); 
+  Servo1.write(135);
   Servo2.write(45);
   Servo3.write(135);
   Servo4.write(135);
@@ -181,16 +289,16 @@ void Stewart::TiltRight() {
 }
 
 void Stewart::Quadrant1() {
-  Servo1.write(45); 
+  Servo1.write(45);
   Servo2.write(45);
   Servo3.write(135);
   Servo4.write(135);
   Servo5.write(135);
-  Servo6.write(45); 
+  Servo6.write(45);
 }
 
 void Stewart::Quadrant2() {
-  Servo1.write(135); 
+  Servo1.write(135);
   Servo2.write(45);
   Servo3.write(45);
   Servo4.write(45);
@@ -199,7 +307,7 @@ void Stewart::Quadrant2() {
 }
 
 void Stewart::Quadrant3() {
-  Servo1.write(135); 
+  Servo1.write(135);
   Servo2.write(135);
   Servo3.write(45);
   Servo4.write(45);
@@ -208,7 +316,7 @@ void Stewart::Quadrant3() {
 }
 
 void Stewart::Quadrant4() {
-  Servo1.write(45); 
+  Servo1.write(45);
   Servo2.write(135);
   Servo3.write(135);
   Servo4.write(135);
@@ -218,53 +326,53 @@ void Stewart::Quadrant4() {
 
 void Stewart::Square() {
   MoveFront();
-  delay(200);
+  delay(SEQ_DELAY);
   TurnLeft();
-  delay(200);
+  delay(SEQ_DELAY);
   MoveBack();
-  delay(200);
+  delay(SEQ_DELAY);
   TurnRight();
 }
 
-void Stewart::Cross() { 
+void Stewart::Cross() {
   HomePosition();
-  delay(200);
+  delay(SEQ_DELAY);
   MoveFront();
-  delay(200);
+  delay(SEQ_DELAY);
   HomePosition();
-  delay(200);
+  delay(SEQ_DELAY);
   TurnLeft();
-  delay(200);
+  delay(SEQ_DELAY);
   HomePosition();
-  delay(200);
+  delay(SEQ_DELAY);
   MoveBack();
-  delay(200);
+  delay(SEQ_DELAY);
   HomePosition();
-  delay(200);
+  delay(SEQ_DELAY);
   TurnRight();
 }
 
 void Stewart::Circle() {
   Quadrant1();
-  delay(200);
+  delay(SEQ_DELAY);
   Quadrant2();
-  delay(200);
+  delay(SEQ_DELAY);
   Quadrant3();
-  delay(200);
+  delay(SEQ_DELAY);
   Quadrant4();
-  delay(200);
+  delay(SEQ_DELAY);
   Quadrant1();
 }
 
 void Stewart::TiltRotation() {
   TiltForward();
-  delay(200);
+  delay(SEQ_DELAY);
   TiltLeft();
-  delay(200);
+  delay(SEQ_DELAY);
   TiltBack();
-  delay(200);
+  delay(SEQ_DELAY);
   TiltRight();
-  delay(200); 
+  delay(SEQ_DELAY);
 }
 
 void Stewart::RandomMoves() {
