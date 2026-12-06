@@ -35,14 +35,29 @@
 //    P<x>,<y>            movePlatform(x, y)         (0..180)
 //    J<n>,<angle>        move only servo n (1-6) to an angle (0..180)
 //    X                   release all servos (no signal)
-//    ?                   show current angles and this help
+//    ?                   show state, current angles and this help
 //
 //  Replies: "K" = done, "E,<reason>" = error, "# ..." = information.
 //
-//  WATCHDOG: while <pitch,roll> frames are arriving, if WATCHDOG_TIMEOUT_MS
-//  (250 ms) go by without one, the platform smoothly returns to flat. Any
-//  other command disables it, so the Serial Monitor and the GUI work as usual.
-//  To tilt by hand use I<p>,<r> (with <p,r> it goes back to flat after 250 ms).
+//  STATE MACHINE (docs/SPEC.md, section 4). The PC is the master: the Arduino
+//  does not need to know the game state, it only tracks how it is being driven.
+//
+//    IDLE       after boot or X: servos limp (no signal) until a command.
+//    MANUAL     letter / I / M / P / J commands (Serial Monitor, GUI). No watchdog.
+//    STREAMING  <pitch,roll> frames from the PC: tiltSmooth + "K". Watchdog on.
+//    LEVELING   a <0,0> frame arrived while the board was tilted (END_GAME):
+//               smooth, non-blocking ramp to flat. Any other frame cancels it.
+//    FAILSAFE   no frame for WATCHDOG_TIMEOUT_MS (250 ms) while STREAMING or
+//               LEVELING: smooth ramp to flat, then "# watchdog ..." and wait.
+//               The next frame goes back to STREAMING.
+//
+//    IDLE/MANUAL/FAILSAFE --<p,r>--> STREAMING --<0,0> (tilted)--> LEVELING
+//    LEVELING --ramp done--> STREAMING      STREAMING/LEVELING --250 ms--> FAILSAFE
+//    any --letter/I/M/P/J--> MANUAL         any --X--> IDLE
+//
+//  The ramp takes WATCHDOG_RAMP_STEPS x WATCHDOG_RAMP_MS (10 x 20 ms = 0.2 s)
+//  and never blocks: "K" replies keep flowing while it runs.
+//  "?" prints the state and the servo angles without changing the state.
 // =============================================================================
 #include <Wire.h>
 #include "settings.h"
@@ -51,22 +66,91 @@
 
 Stewart platform;
 
-// Frame-mode watchdog
-bool streaming = false;          // <pitch,roll> frames are arriving from the PC
+enum State : uint8_t { STATE_IDLE, STATE_MANUAL, STATE_STREAMING, STATE_LEVELING, STATE_FAILSAFE };
+State state = STATE_IDLE;
+
+int curPitch = 0, curRoll = 0;    // last tilt applied in frame mode (units)
 unsigned long lastFrameMs = 0;
-int lastPitch = 0, lastRoll = 0;
+
+// Smooth ramp to flat (used by LEVELING and FAILSAFE)
+int rampFromPitch = 0, rampFromRoll = 0;
+uint8_t rampStep = 0;
+unsigned long rampLastMs = 0;
+
+const __FlashStringHelper *stateName(State s) {
+  switch (s) {
+    case STATE_IDLE:      return F("IDLE");
+    case STATE_MANUAL:    return F("MANUAL");
+    case STATE_STREAMING: return F("STREAMING");
+    case STATE_LEVELING:  return F("LEVELING");
+    case STATE_FAILSAFE:  return F("FAILSAFE");
+  }
+  return F("?");
+}
+
+void applyTilt(int pitch, int roll) {
+  curPitch = pitch;
+  curRoll = roll;
+  platform.tiltSmooth(pitch, roll);
+}
+
+// Applies one ramp step: from rampFrom (step 0) to flat (step WATCHDOG_RAMP_STEPS).
+void rampApplyStep() {
+  const int left = WATCHDOG_RAMP_STEPS - rampStep;
+  applyTilt((long)rampFromPitch * left / WATCHDOG_RAMP_STEPS,
+            (long)rampFromRoll  * left / WATCHDOG_RAMP_STEPS);
+}
+
+void startRamp(State target) {
+  state = target;
+  rampFromPitch = curPitch;
+  rampFromRoll = curRoll;
+  rampStep = 1;
+  rampLastMs = millis();
+  rampApplyStep();
+}
+
+void updateRamp() {
+  if (state != STATE_LEVELING && state != STATE_FAILSAFE) return;
+  if (rampStep > WATCHDOG_RAMP_STEPS) return;              // already flat
+  if (millis() - rampLastMs < WATCHDOG_RAMP_MS) return;
+  rampLastMs = millis();
+  rampStep++;
+  if (rampStep <= WATCHDOG_RAMP_STEPS) rampApplyStep();
+  if (rampStep < WATCHDOG_RAMP_STEPS) return;
+  rampStep = WATCHDOG_RAMP_STEPS + 1;                      // ramp finished
+  if (state == STATE_LEVELING) {
+    state = STATE_STREAMING;                               // flat, still under watchdog
+  } else {
+    Serial.println(F("# watchdog: no frames, platform back to flat"));
+  }
+}
 
 void checkWatchdog() {
 #if WATCHDOG_TIMEOUT_MS > 0
-  if (!streaming || millis() - lastFrameMs < WATCHDOG_TIMEOUT_MS) return;
-  streaming = false;
-  for (int i = WATCHDOG_RAMP_STEPS - 1; i >= 0; i--) {   // smooth return to flat
-    platform.tiltSmooth(lastPitch * i / WATCHDOG_RAMP_STEPS, lastRoll * i / WATCHDOG_RAMP_STEPS);
-    delay(WATCHDOG_RAMP_MS);
-  }
-  lastPitch = lastRoll = 0;
-  Serial.println(F("# watchdog: no frames, platform back to flat"));
+  if (state != STATE_STREAMING && state != STATE_LEVELING) return;
+  if (millis() - lastFrameMs < WATCHDOG_TIMEOUT_MS) return;
+  startRamp(STATE_FAILSAFE);
 #endif
+}
+
+void handleFrame(int pitch, int roll) {
+  pitch = constrain(pitch, -90, 90);
+  roll = constrain(roll, -90, 90);
+  lastFrameMs = millis();
+  const bool tilted = (curPitch != 0 || curRoll != 0);
+  if (pitch == 0 && roll == 0 && tilted) {
+    if (state != STATE_LEVELING) startRamp(STATE_LEVELING);  // keep a ramp already running
+  } else {
+    applyTilt(pitch, roll);
+    state = STATE_STREAMING;
+  }
+  serialSendAck();
+}
+
+void enterManual() {
+  state = STATE_MANUAL;
+  curPitch = curRoll = 0;   // frame mode starts again from a known value
 }
 
 void printHelp() {
@@ -78,6 +162,8 @@ void printHelp() {
 }
 
 void printStatus() {
+  Serial.print(F("# state="));
+  Serial.println(stateName(state));
   Serial.print(F("# servos="));
   for (int n = 1; n <= 6; n++) {
     Serial.print(platform.readServo(n));
@@ -113,32 +199,25 @@ bool runLetter(char c) {
     case 'O': platform.TiltRotation(); break;
     case 'm': platform.StartupMoves(); break;
     case 'z': platform.RandomMoves();  break;
-    case 'X': platform.off();          break;
+    case 'X': platform.off(); state = STATE_IDLE; curPitch = curRoll = 0; return true;
     default:  return false;
   }
+  enterManual();
   return true;
 }
 
 void handleLine(char *line) {
   int v[2];
 
-  // <pitch,roll> -> tiltSmooth (frame sent by the vision loop)
+  // <pitch,roll> -> frame from the PC control loop
   if (line[0] == '<') {
     char *close = strchr(line, '>');
     if (!close || close[1] != '\0') { serialSendError(F("format <pitch,roll>")); return; }
     *close = '\0';
     if (serialParseNumbers(line + 1, v, 2) != 2) { serialSendError(F("format <pitch,roll>")); return; }
-    platform.tiltSmooth(v[0], v[1]);
-    lastPitch = constrain(v[0], -90, 90);
-    lastRoll  = constrain(v[1], -90, 90);
-    streaming = true;
-    lastFrameMs = millis();
-    serialSendAck();
+    handleFrame(v[0], v[1]);
     return;
   }
-
-  // Any other command (except '?') leaves frame mode: no watchdog
-  if (!(line[0] == '?' && line[1] == '\0')) streaming = false;
 
   // Single-letter commands
   if (line[1] == '\0') {
@@ -172,6 +251,7 @@ void handleLine(char *line) {
       serialSendError(F("unknown command (send ? for help)"));
       return;
   }
+  enterManual();
   serialSendAck();
 }
 
@@ -187,4 +267,5 @@ void loop() {
   char *line;
   while (serialReadLine(line)) handleLine(line);
   checkWatchdog();
+  updateRamp();
 }
