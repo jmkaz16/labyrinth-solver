@@ -2,7 +2,7 @@
 
 static char lineBuf[48];
 static uint8_t lineLen = 0;
-static bool discarding = false;   // tirando el resto de una linea demasiado larga
+static bool discarding = false;   // dropping the rest of a line that is too long
 
 void serialInit(long baudRate) {
   Serial.begin(baudRate);
@@ -21,12 +21,12 @@ bool serialReadLine(char *&line) {
         return true;
       }
     } else if (discarding) {
-      // se ignora hasta el fin de linea
+      // ignored until the end of the line
     } else if (lineLen < sizeof(lineBuf) - 1) {
       lineBuf[lineLen++] = c;
     } else {
       discarding = true;
-      serialSendError(F("linea demasiado larga"));
+      serialSendError(F("line too long"));
     }
   }
   return false;

@@ -1,23 +1,24 @@
 // =============================================================================
-//  Labyrinth Solver - Plataforma Stewart (Arduino UNO + PCA9685)
+//  Labyrinth Solver - Stewart platform (Arduino UNO + PCA9685)
 // -----------------------------------------------------------------------------
-//  Firmware probado en banco el 2026-12-02,
-//  repartido en los archivos de docs/ARCHITECTURE.md:
-//    settings.h   ajustes (antes config.h)
-//    serial.h/cpp lectura de lineas y respuestas K / E
-//    stewart.h/cpp movimientos + PcaServo (antes stewart.* y pca_servo.*)
-//    arduino_firmware.ino  interpretacion de ordenes y watchdog (este archivo)
+//  Bench-tested firmware (2026-12-02), split into the files of
+//  docs/ARCHITECTURE.md:
+//    settings.h            settings (formerly config.h)
+//    serial.h/cpp          line reader and K / E replies
+//    stewart.h/cpp         moves + PcaServo (formerly stewart.* and pca_servo.*)
+//    arduino_firmware.ino  command handling and watchdog (this file)
 //
-//  Basado en "6 DOF Stewart Platform" de Jorge Medina y en el stewart.cpp del
-//  equipo. Los movimientos son los originales; lo nuevo es que los servos van
-//  por el modulo PCA9685 (I2C) y que todo se puede pedir por el puerto serie.
+//  Based on "6 DOF Stewart Platform" by Jorge Medina and on the team's
+//  stewart.cpp. The moves are the original ones; what is new is that the
+//  servos are driven through the PCA9685 module (I2C) and that everything can
+//  be requested over the serial port.
 //
-//  Conexiones:  PCA9685 VCC -> 5V    SDA -> A4    V+ -> fuente de los servos
-//               PCA9685 GND -> GND   SCL -> A5    (5-6 V, NUNCA del Arduino)
-//  Libreria:    "Adafruit PWM Servo Driver Library"
+//  Wiring:   PCA9685 VCC -> 5V    SDA -> A4    V+ -> servo power supply
+//            PCA9685 GND -> GND   SCL -> A5    (5-6 V, NEVER from the Arduino)
+//  Library:  "Adafruit PWM Servo Driver Library"
 //
-//  ORDENES (115200 baudios, una por linea). Las letras son las del sketch
-//  original de Processing:
+//  COMMANDS (115200 baud, one per line). The letters are the ones of the
+//  original Processing sketch:
 //
 //    H  HomePosition     U  UpPosition       D  DownPosition
 //    F  MoveFront        B  MoveBack         L  TurnLeft      R  TurnRight
@@ -27,21 +28,21 @@
 //    S  Square           T  Cross            o  Circle        O  TiltRotation
 //    m  StartupMoves     z  RandomMoves
 //
-//    <pitch,roll>        tiltSmooth: INCLINA        (-90..90)  <- control (con watchdog)
-//    I<pitch>,<roll>     tiltSmooth igual, pero SIN watchdog (manual / GUI)
-//    M<pitch>,<roll>     moveSmooth: DESPLAZA x/y   (-90..90)
-//                        (90 = MAX_TILT grados en el servo, 45 por defecto)
+//    <pitch,roll>        tiltSmooth: TILTS          (-90..90)  <- control (with watchdog)
+//    I<pitch>,<roll>     same tiltSmooth, but WITHOUT watchdog (manual / GUI)
+//    M<pitch>,<roll>     moveSmooth: DISPLACES x/y  (-90..90)
+//                        (90 = MAX_TILT degrees on the servo, 45 by default)
 //    P<x>,<y>            movePlatform(x, y)         (0..180)
-//    J<n>,<angulo>       mover solo el servo n (1-6) a un angulo (0..180)
-//    X                   soltar todos los servos (sin senal)
-//    ?                   ver angulos actuales y esta ayuda
+//    J<n>,<angle>        move only servo n (1-6) to an angle (0..180)
+//    X                   release all servos (no signal)
+//    ?                   show current angles and this help
 //
-//  Respuestas: "K" = hecho, "E,<motivo>" = error, "# ..." = informacion.
+//  Replies: "K" = done, "E,<reason>" = error, "# ..." = information.
 //
-//  WATCHDOG: mientras llegan tramas <pitch,roll>, si pasan WATCHDOG_TIMEOUT_MS
-//  (250 ms) sin ninguna, la plataforma vuelve suave a plano. Cualquier otra
-//  orden lo desactiva, asi que el Monitor serie y la GUI funcionan igual.
-//  Para inclinar a mano usa I<p>,<r> (con <p,r> vuelve a plano a los 250 ms).
+//  WATCHDOG: while <pitch,roll> frames are arriving, if WATCHDOG_TIMEOUT_MS
+//  (250 ms) go by without one, the platform smoothly returns to flat. Any
+//  other command disables it, so the Serial Monitor and the GUI work as usual.
+//  To tilt by hand use I<p>,<r> (with <p,r> it goes back to flat after 250 ms).
 // =============================================================================
 #include <Wire.h>
 #include "settings.h"
@@ -50,8 +51,8 @@
 
 Stewart platform;
 
-// Watchdog del modo trama
-bool streaming = false;          // llegan tramas <pitch,roll> desde el PC
+// Frame-mode watchdog
+bool streaming = false;          // <pitch,roll> frames are arriving from the PC
 unsigned long lastFrameMs = 0;
 int lastPitch = 0, lastRoll = 0;
 
@@ -59,21 +60,21 @@ void checkWatchdog() {
 #if WATCHDOG_TIMEOUT_MS > 0
   if (!streaming || millis() - lastFrameMs < WATCHDOG_TIMEOUT_MS) return;
   streaming = false;
-  for (int i = WATCHDOG_RAMP_STEPS - 1; i >= 0; i--) {   // vuelta suave a plano
+  for (int i = WATCHDOG_RAMP_STEPS - 1; i >= 0; i--) {   // smooth return to flat
     platform.tiltSmooth(lastPitch * i / WATCHDOG_RAMP_STEPS, lastRoll * i / WATCHDOG_RAMP_STEPS);
     delay(WATCHDOG_RAMP_MS);
   }
   lastPitch = lastRoll = 0;
-  Serial.println(F("# watchdog: sin tramas, plataforma a plano"));
+  Serial.println(F("# watchdog: no frames, platform back to flat"));
 #endif
 }
 
 void printHelp() {
-  Serial.println(F("# H home  U up  D down  F/B/L/R mover  f/b/l/r inclinar"));
-  Serial.println(F("# a/d rotar  s rotar L-R  1-4 cuadrantes  S cuadrado  T cruz"));
-  Serial.println(F("# o circulo  O tilt-rotation  m startup  z random  X soltar"));
-  Serial.println(F("# <p,r> control con watchdog  I<p>,<r> inclinar  M<p>,<r> desplazar (moveSmooth)  P<x>,<y> movePlatform"));
-  Serial.println(F("# J<n>,<ang> un servo"));
+  Serial.println(F("# H home  U up  D down  F/B/L/R move  f/b/l/r tilt"));
+  Serial.println(F("# a/d rotate  s rotate L-R  1-4 quadrants  S square  T cross"));
+  Serial.println(F("# o circle  O tilt-rotation  m startup  z random  X release"));
+  Serial.println(F("# <p,r> control with watchdog  I<p>,<r> tilt  M<p>,<r> displace (moveSmooth)  P<x>,<y> movePlatform"));
+  Serial.println(F("# J<n>,<ang> single servo"));
 }
 
 void printStatus() {
@@ -85,7 +86,7 @@ void printStatus() {
   Serial.println();
 }
 
-// Ordenes de una sola letra (las del sketch original).
+// Single-letter commands (from the original sketch).
 bool runLetter(char c) {
   switch (c) {
     case 'H': platform.HomePosition(); break;
@@ -121,12 +122,12 @@ bool runLetter(char c) {
 void handleLine(char *line) {
   int v[2];
 
-  // <pitch,roll> -> tiltSmooth (trama que usara la vision)
+  // <pitch,roll> -> tiltSmooth (frame sent by the vision loop)
   if (line[0] == '<') {
     char *close = strchr(line, '>');
-    if (!close || close[1] != '\0') { serialSendError(F("formato <pitch,roll>")); return; }
+    if (!close || close[1] != '\0') { serialSendError(F("format <pitch,roll>")); return; }
     *close = '\0';
-    if (serialParseNumbers(line + 1, v, 2) != 2) { serialSendError(F("formato <pitch,roll>")); return; }
+    if (serialParseNumbers(line + 1, v, 2) != 2) { serialSendError(F("format <pitch,roll>")); return; }
     platform.tiltSmooth(v[0], v[1]);
     lastPitch = constrain(v[0], -90, 90);
     lastRoll  = constrain(v[1], -90, 90);
@@ -136,39 +137,39 @@ void handleLine(char *line) {
     return;
   }
 
-  // Cualquier otra orden (menos '?') saca del modo trama: sin watchdog
+  // Any other command (except '?') leaves frame mode: no watchdog
   if (!(line[0] == '?' && line[1] == '\0')) streaming = false;
 
-  // Ordenes de una letra
+  // Single-letter commands
   if (line[1] == '\0') {
     if (line[0] == '?') { printStatus(); printHelp(); serialSendAck(); return; }
     if (runLetter(line[0])) { serialSendAck(); return; }
-    serialSendError(F("orden desconocida (envia ? para ver la ayuda)"));
+    serialSendError(F("unknown command (send ? for help)"));
     return;
   }
 
-  // Ordenes con numeros
+  // Commands with numbers
   switch (line[0]) {
     case 'I':
-      if (serialParseNumbers(line + 1, v, 2) != 2) { serialSendError(F("uso: I<pitch>,<roll>")); return; }
+      if (serialParseNumbers(line + 1, v, 2) != 2) { serialSendError(F("usage: I<pitch>,<roll>")); return; }
       platform.tiltSmooth(v[0], v[1]);
       break;
     case 'M':
-      if (serialParseNumbers(line + 1, v, 2) != 2) { serialSendError(F("uso: M<pitch>,<roll>")); return; }
+      if (serialParseNumbers(line + 1, v, 2) != 2) { serialSendError(F("usage: M<pitch>,<roll>")); return; }
       platform.moveSmooth(v[0], v[1]);
       break;
     case 'P':
-      if (serialParseNumbers(line + 1, v, 2) != 2) { serialSendError(F("uso: P<x>,<y>")); return; }
+      if (serialParseNumbers(line + 1, v, 2) != 2) { serialSendError(F("usage: P<x>,<y>")); return; }
       platform.movePlatform(v[0], v[1]);
       break;
     case 'J':
       if (serialParseNumbers(line + 1, v, 2) != 2 || v[0] < 1 || v[0] > 6) {
-        serialSendError(F("uso: J<n>,<angulo> (n = 1-6)")); return;
+        serialSendError(F("usage: J<n>,<angle> (n = 1-6)")); return;
       }
       platform.writeServo(v[0], v[1]);
       break;
     default:
-      serialSendError(F("orden desconocida (envia ? para ver la ayuda)"));
+      serialSendError(F("unknown command (send ? for help)"));
       return;
   }
   serialSendAck();
@@ -178,8 +179,8 @@ void setup() {
   serialInit(BAUD_RATE);
   Wire.begin();
   platform.init();
-  Serial.println(F("# Stewart lista (PCA9685). Servos sueltos hasta la primera orden."));
-  Serial.println(F("# Envia H para ir a reposo, ? para ver la ayuda."));
+  Serial.println(F("# Stewart ready (PCA9685). Servos limp until the first command."));
+  Serial.println(F("# Send H to go home, ? for help."));
 }
 
 void loop() {

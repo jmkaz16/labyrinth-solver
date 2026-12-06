@@ -1,7 +1,7 @@
 //Functions for moving a 6 DOF Stewart Platform
-//Fuente: *6 DOF Stewart Platform by Jorge Medina.
-//Adaptado al modulo PCA9685: los servos se manejan con PcaServo en vez de Servo.
-//Firmware probado en banco el 2026-12-02 (antes stewart.h + pca_servo.h).
+//Source: *6 DOF Stewart Platform by Jorge Medina.
+//Adapted to the PCA9685 module: servos are driven with PcaServo instead of Servo.
+//Bench-tested firmware, 2026-12-02 (formerly stewart.h + pca_servo.h).
 
 #ifndef STEWART_H
 #define STEWART_H
@@ -11,25 +11,25 @@
 #include "settings.h"
 
 // -----------------------------------------------------------------------------
-//  PcaServo - sustituto de la clase Servo para servos en un PCA9685
-//  Tiene los mismos metodos que se usaban de <Servo.h> (attach / write / read /
-//  detach), asi el codigo de stewart.cpp sigue escrito igual que el original.
+//  PcaServo - replacement for the Servo class for servos on a PCA9685
+//  It has the same methods that were used from <Servo.h> (attach / write / read /
+//  detach), so stewart.cpp is still written like the original.
 // -----------------------------------------------------------------------------
 class PcaServo {
   public:
-    // Asocia el servo a un canal del modulo. offsetUs corrige el centrado.
+    // Binds the servo to a module channel. offsetUs corrects the centring.
     void attach(Adafruit_PWMServoDriver *driver, uint8_t channel, int offsetUs = 0);
 
-    // Igual que Servo::write: angulo de 0 a 180 grados.
+    // Same as Servo::write: angle from 0 to 180 degrees.
     void write(int angle);
 
-    // Igual, pero en decimas de grado (0..1800) para movimientos finos.
+    // Same, but in tenths of a degree (0..1800) for fine moves.
     void writeTenths(int angle10);
 
-    // Ultimo angulo escrito.
+    // Last angle written.
     int read() const { return lastAngle; }
 
-    // Quita la senal: el servo queda suelto (sin fuerza).
+    // Removes the signal: the servo goes limp (no torque).
     void detach();
 
   private:
@@ -57,25 +57,25 @@ class Stewart {
 
   public:
 
-    // Arranca el PCA9685 y asocia cada servo a su canal (settings.h).
-    // Los servos NO reciben senal hasta la primera orden de movimiento.
+    // Starts the PCA9685 and binds each servo to its channel (settings.h).
+    // The servos get NO signal until the first motion command.
     void init(int maxTilt = MAX_TILT);
 
-    void moveSmooth(int pitch, int roll);   // desplaza x/y (reparto MoveFront/TurnRight)
-    void tiltSmooth(int pitch, int roll);   // inclina (patrones Tilt*)
+    void moveSmooth(int pitch, int roll);   // displaces x/y (MoveFront/TurnRight mixing)
+    void tiltSmooth(int pitch, int roll);   // tilts (Tilt* patterns)
     void movePlatform(int x, int y);
 
-    // Utilidades anadidas
-    void writeServo(int n, int angle);      // mover un solo servo (1-6)
-    void off();                             // todos sin senal (sueltos)
-    int  readServo(int n);                  // ultimo angulo enviado al servo n
+    // Added utilities
+    void writeServo(int n, int angle);      // move a single servo (1-6)
+    void off();                             // all servos without signal (limp)
+    int  readServo(int n);                  // last angle sent to servo n
 
-    // Posiciones basicas
+    // Basic positions
     void HomePosition();
     void DownPosition();
     void UpPosition();
 
-    // Movimientos direccionales y giros
+    // Directional moves and rotations
     void TurnLeft();
     void TurnRight();
     void MoveBack();
@@ -88,13 +88,13 @@ class Stewart {
     void RotateLeft();
     void L_R_Rotate();
 
-    // Cuadrantes diagonales
+    // Diagonal quadrants
     void Quadrant1();
     void Quadrant2();
     void Quadrant3();
     void Quadrant4();
 
-    // Secuencias definidas
+    // Predefined sequences
     void Square();
     void Cross();
     void Circle();

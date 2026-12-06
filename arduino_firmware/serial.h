@@ -1,9 +1,10 @@
 // =============================================================================
-//  serial.h  -  Lectura no bloqueante de lineas por el puerto serie y respuestas
+//  serial.h  -  Non-blocking serial line reader and replies
 // -----------------------------------------------------------------------------
-//  Extraido tal cual del arduino_firmware.ino del 2026-12-02: buffer de 48
-//  caracteres, lineas terminadas en '\n' o '\r', las demasiado largas se tiran.
-//  Que hacer con cada linea (<p,r>, letras, I/M/P/J) lo decide main.ino.
+//  Taken as-is from the 2026-12-02 arduino_firmware.ino: 48-character buffer,
+//  lines ending in '\n' or '\r', lines that are too long are dropped.
+//  What to do with each line (<p,r>, letters, I/M/P/J) is decided in
+//  arduino_firmware.ino.
 // =============================================================================
 #ifndef SERIAL_H
 #define SERIAL_H
@@ -12,12 +13,12 @@
 
 void serialInit(long baudRate);
 
-// Devuelve true cuando hay una linea completa; 'line' apunta a ella (sin el
-// fin de linea) hasta la siguiente llamada. No bloquea.
+// Returns true when a full line is ready; 'line' points to it (without the
+// line ending) until the next call. Never blocks.
 bool serialReadLine(char *&line);
 
-// Lee hasta 'maxN' numeros separados por comas (admite decimales, se redondean).
-// Devuelve cuantos ha leido, o 0 si hay algo que no es un numero.
+// Reads up to 'maxN' comma-separated numbers (decimals accepted, rounded).
+// Returns how many were read, or 0 if something is not a number.
 uint8_t serialParseNumbers(const char *s, int *out, uint8_t maxN);
 
 void serialSendAck();                                   // "K\n"

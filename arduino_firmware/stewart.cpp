@@ -2,7 +2,7 @@
 #include <Wire.h>
 
 // -----------------------------------------------------------------------------
-//  PcaServo (antes pca_servo.cpp)
+//  PcaServo (formerly pca_servo.cpp)
 // -----------------------------------------------------------------------------
 void PcaServo::attach(Adafruit_PWMServoDriver *driver, uint8_t channel, int offsetUs) {
   pwm = driver;
@@ -18,19 +18,19 @@ void PcaServo::writeTenths(int angle10) {
   if (!pwm) return;
   angle10 = constrain(angle10, 0, 1800);
   lastAngle = (angle10 + 5) / 10;
-  // Misma conversion que la libreria Servo: 0..180 grados -> MIN..MAX us
+  // Same conversion as the Servo library: 0..180 degrees -> MIN..MAX us
   const long us = map(angle10, 0, 1800, SERVO_MIN_US, SERVO_MAX_US) + offset;
   pwm->writeMicroseconds(ch, (uint16_t)constrain(us, SERVO_MIN_US, SERVO_MAX_US));
 }
 
 void PcaServo::detach() {
   if (!pwm) return;
-  pwm->setPWM(ch, 0, 4096);  // salida siempre a 0: sin pulsos
+  pwm->setPWM(ch, 0, 4096);  // output always low: no pulses
 }
 
 
 // -----------------------------------------------------------------------------
-//  Inicializacion: lo unico distinto del original (PCA9685 en vez de pines)
+//  Initialisation: the only difference from the original (PCA9685 instead of pins)
 // -----------------------------------------------------------------------------
 void Stewart::init(int maxTilt) {
   this->maxTilt = maxTilt;
@@ -48,11 +48,11 @@ void Stewart::init(int maxTilt) {
   Servo5.attach(&pwm, SERVO_CH[4], SERVO_OFFSET_US[4]);
   Servo6.attach(&pwm, SERVO_CH[5], SERVO_OFFSET_US[5]);
 
-  off();  // al arrancar, servos sin senal (como con la libreria Servo)
+  off();  // at startup the servos get no signal (same as with the Servo library)
 }
 
 // -----------------------------------------------------------------------------
-//  Utilidades anadidas
+//  Added utilities
 // -----------------------------------------------------------------------------
 void Stewart::writeServo(int n, int angle) {
   switch (n) {
@@ -87,16 +87,16 @@ void Stewart::off() {
 }
 
 // -----------------------------------------------------------------------------
-//  Codigo original (stewart.cpp del equipo / MDN.SP de Jorge Medina)
+//  Original code (team stewart.cpp / MDN.SP by Jorge Medina)
 // -----------------------------------------------------------------------------
-// pitch/roll de -90..90 -> giro del servo en DECIMAS de grado (-maxTilt..maxTilt).
-// Equivale al map(...) original, pero con decimas para que pasos de 1 se noten.
+// pitch/roll in -90..90 -> servo rotation in TENTHS of a degree (-maxTilt..maxTilt).
+// Same as the original map(...), but in tenths so that steps of 1 are noticeable.
 int Stewart::scale10(int v) {
   v = constrain(v, -90, 90);
   return (int)((long)v * maxTilt * 10 / 90);
 }
 
-// Escribe los 6 servos alrededor de 90 (en decimas), saturando a 90 +- maxTilt.
+// Writes the 6 servos around 90 (in tenths), saturating at 90 +- maxTilt.
 void Stewart::writeAround90(int d1, int d2, int d3, int d4, int d5, int d6) {
   const int lo = (90 - maxTilt) * 10, hi = (90 + maxTilt) * 10;
   Servo1.writeTenths(constrain(900 + d1, lo, hi));
@@ -108,10 +108,10 @@ void Stewart::writeAround90(int d1, int d2, int d3, int d4, int d5, int d6) {
 }
 
 void Stewart::moveSmooth(int pitch, int roll) {
-  // DESPLAZA la plataforma en x/y (no la inclina). Reparto original:
+  // DISPLACES the platform in x/y (does not tilt it). Original mixing:
   //    MoveFront:  S1(-), S2(-), S3(-), S4(+), S5(+), S6(+)
   //    TurnRight:  S1(-), S2(0), S3(+), S4(+), S5(0), S6(-)
-  //  pitch negativo -- adelante      roll positivo -- derecha
+  //  negative pitch -- forward      positive roll -- right
   int deltaPitch = -scale10(pitch);   // = map(pitch, 90, -90, -maxTilt, maxTilt)
   int deltaRoll  =  scale10(roll);    // = map(roll, -90, 90, -maxTilt, maxTilt)
 
@@ -124,13 +124,13 @@ void Stewart::moveSmooth(int pitch, int roll) {
 }
 
 void Stewart::tiltSmooth(int pitch, int roll) {
-  // INCLINA la plataforma. Mismo reparto que moveSmooth pero con los patrones
-  // de inclinacion originales:
+  // TILTS the platform. Same mixing as moveSmooth but with the original
+  // tilt patterns:
   //    TiltBack  (pitch +):  S1(+), S2(+), S3(-), S4(+), S5(-), S6(-)
   //    TiltRight (roll  +):  S1(+), S2(-), S3(+), S4(+), S5(-), S6(+)
-  //  pitch negativo -- se inclina hacia delante (TiltForward)
-  //  roll  negativo -- se inclina a la izquierda (TiltLeft)
-  // Con maxTilt = 45, tiltSmooth(90, 0) es exactamente TiltBack().
+  //  negative pitch -- tilts forward (TiltForward)
+  //  negative roll  -- tilts left (TiltLeft)
+  // With maxTilt = 45, tiltSmooth(90, 0) is exactly TiltBack().
   int dP = scale10(pitch);
   int dR = scale10(roll);
 
@@ -172,8 +172,8 @@ void Stewart::HomePosition() {
   Servo6.write(90);
 }
 
-// OJO: en nuestro montaje Up y Down salian al reves que en el original,
-// asi que se han intercambiado los angulos.
+// NOTE: on our build Up and Down came out reversed compared to the original,
+// so their angles have been swapped.
 void Stewart::DownPosition() {
   Servo1.write(0);
   Servo2.write(180);

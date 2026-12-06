@@ -83,20 +83,20 @@ def hold_and_ask(bridge, pitch_units: int, roll_units: int, prompt: str) -> str:
 
 def ask_angle(bridge, p: int, r: int, label: str) -> float:
     while True:
-        value = parse_angle(hold_and_ask(bridge, p, r, f"  {label}: grados que marca el movil? "))
+        value = parse_angle(hold_and_ask(bridge, p, r, f"  {label}: degrees shown on the phone? "))
         if value is not None:
             return value
-        print("  Escribe un numero distinto de 0 (por ejemplo 5,2).")
+        print("  Type a non-zero number (for example 5.2).")
 
 
 def ask_side(bridge, p: int, r: int) -> str:
     while True:
         key = hold_and_ask(bridge, p, r,
-                           "  Que lado ha BAJADO? [f]rente (abajo en la imagen) / [b] fondo / "
-                           "[l] izquierda / [r] derecha: ").strip().lower()[:1]
+                           "  Which side went DOWN? [f]ront (bottom of the image) / [b]ack / "
+                           "[l]eft / [r]ight: ").strip().lower()[:1]
         if key in SIDE_KEYS:
             return SIDE_KEYS[key]
-        print("  Responde f, b, l o r.")
+        print("  Answer f, b, l or r.")
 
 
 def run_hardware(port: str, baud: int, timeout_comm: float, units: int) -> int:
@@ -105,16 +105,16 @@ def run_hardware(port: str, baud: int, timeout_comm: float, units: int) -> int:
     # units_per_deg = 1 -> send_tilt() values are sent as raw firmware units
     bridge = SerialBridge(port, baud, timeout_comm, units_per_deg=1.0)
     try:
-        print(f"Puerto {port} abierto. Esperando a que arranque el Arduino...")
+        print(f"Port {port} open, waiting for the Arduino to boot...")
         t_end = time.monotonic() + BOOT_WAIT_S
         while time.monotonic() < t_end:
             for line in bridge.poll_rx():
                 print(f"  [Arduino] {line}")
             time.sleep(0.05)
 
-        print("\n1) Plataforma PLANA. Pon el movil en el centro del tablero y pon su nivel a cero")
-        print("   (o apunta lo que marca: las medidas siguientes son respecto a esta).")
-        hold_and_ask(bridge, 0, 0, "   Pulsa Enter cuando este listo... ")
+        print("\n1) Platform FLAT. Put the phone in the centre of the board and zero its level")
+        print("   (or write down its reading: the next measurements are relative to it).")
+        hold_and_ask(bridge, 0, 0, "   Press Enter when ready... ")
 
         readings, sign_errors = {}, []
         step = 2
@@ -122,17 +122,17 @@ def run_hardware(port: str, baud: int, timeout_comm: float, units: int) -> int:
             for sign in (+1, -1):
                 p = sign * units if axis == "pitch" else 0
                 r = sign * units if axis == "roll" else 0
-                print(f"\n{step}) Enviando <{p},{r}>  ({axis} {'+' if sign > 0 else '-'}{units} unidades)")
+                print(f"\n{step}) Sending <{p},{r}>  ({axis} {'+' if sign > 0 else '-'}{units} units)")
                 step += 1
                 readings[(axis, sign)] = ask_angle(bridge, p, r, axis)
                 side = ask_side(bridge, p, r)
                 expected = EXPECTED_SIDE[(axis, sign)]
                 if side != expected:
-                    sign_errors.append(f"{axis} {'+' if sign > 0 else '-'}: ha bajado '{side}', "
-                                       f"el SPEC espera '{expected}'")
-                hold_and_ask(bridge, 0, 0, "  Vuelve a plano. Pulsa Enter para seguir... ")
+                    sign_errors.append(f"{axis} {'+' if sign > 0 else '-'}: '{side}' went down, "
+                                       f"SPEC expects '{expected}'")
+                hold_and_ask(bridge, 0, 0, "  Back to flat. Press Enter to continue... ")
 
-        print("\n================ RESULTADO ================")
+        print("\n================ RESULT ================")
         values = []
         for axis in ("pitch", "roll"):
             upd, asym = units_per_deg(units, readings[(axis, +1)], readings[(axis, -1)])
@@ -140,21 +140,21 @@ def run_hardware(port: str, baud: int, timeout_comm: float, units: int) -> int:
             print(f"  {axis:5s}: +{readings[(axis, +1)]:.1f} deg / -{readings[(axis, -1)]:.1f} deg"
                   f"  ->  units_per_deg = {upd:.2f}")
             if asym > MAX_ASYMMETRY:
-                print(f"         OJO: + y - difieren un {asym:.0%}. Revisa el centrado de los servos"
-                      " (SERVO_OFFSET_US en settings.h).")
+                print(f"         WARNING: + and - differ by {asym:.0%}. Check the servo centring"
+                      " (SERVO_OFFSET_US in settings.h).")
         mean = sum(values) / len(values)
-        print(f"\n  Valor para settings.yaml ->  serial.units_per_deg: {mean:.1f}")
+        print(f"\n  Value for settings.yaml ->  serial.units_per_deg: {mean:.1f}")
         if abs(values[0] - values[1]) / mean > MAX_ASYMMETRY:
-            print("  OJO: pitch y roll dan factores bastante distintos; quiza haga falta uno por eje.")
+            print("  WARNING: pitch and roll give quite different factors; one per axis may be needed.")
         max_deg = 90 / mean
-        print(f"  Inclinacion maxima real con 90 unidades: ~{max_deg:.1f} deg")
+        print(f"  Real maximum tilt with 90 units: ~{max_deg:.1f} deg")
 
         if sign_errors:
-            print("\n  SIGNOS INCORRECTOS:")
+            print("\n  WRONG SIGNS:")
             for err in sign_errors:
                 print(f"   - {err}")
             return 1
-        print("\n  Signos correctos segun el SPEC.")
+        print("\n  Signs match the SPEC.")
         return 0
     finally:
         bridge.close()  # sends <0,0> and closes the port
@@ -190,13 +190,13 @@ class TestCalculations(unittest.TestCase):
 
 def main() -> int:
     serial_cfg = load_config().get("serial", {})
-    parser = argparse.ArgumentParser(description="Mide serial.units_per_deg en la plataforma real.")
+    parser = argparse.ArgumentParser(description="Measure serial.units_per_deg on the real platform.")
     parser.add_argument("--port", default=serial_cfg.get("port", "COM3"))
     parser.add_argument("--units", type=int, default=60,
-                        help="unidades a enviar en cada eje (1-90, por defecto 60)")
+                        help="units sent on each axis (1-90, default 60)")
     args = parser.parse_args()
     if not 1 <= args.units <= 90:
-        parser.error("--units debe estar entre 1 y 90")
+        parser.error("--units must be between 1 and 90")
     return run_hardware(args.port, int(serial_cfg.get("baud_rate", 115200)),
                         float(serial_cfg.get("timeout_comm", 50)), args.units)
 
