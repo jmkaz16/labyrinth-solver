@@ -67,12 +67,16 @@ def with_hand(img: np.ndarray, tip, side: str = "bottom", seed: int = 1) -> np.n
     return noisy(out, seed, 2.0)
 
 
-def with_shadow(img: np.ndarray, factor: float = 0.6) -> np.ndarray:
-    """Darker region coming from the bottom border (shadow of an arm, same colours)."""
-    out = img.astype(np.float32)
+def with_shadow(img: np.ndarray, factor: float = 0.6, blue: float = 1.0) -> np.ndarray:
+    """Soft shadow of an arm and a hand coming from the bottom border. blue > 1: the shadow is
+    lit by bluish ambient light (B x factor*blue, G x factor, R x factor/blue)."""
     h, w = img.shape[:2]
-    out[h - 250:, 150:330] *= factor
-    return out.astype(np.uint8)
+    m = np.zeros((h, w), np.float32)
+    cv2.ellipse(m, (240, h), (90, 260), 0, 0, 360, 1, -1)
+    cv2.ellipse(m, (250, 380), (40, 60), 0, 0, 360, 1, -1)
+    m = cv2.GaussianBlur(m, (31, 31), 0)[..., None]
+    k = np.float32([factor * blue, factor, factor / blue])
+    return np.clip(img * (1 - m) + img * k * m, 0, 255).astype(np.uint8)
 
 
 class DoorSelectorTestCase(unittest.TestCase):
@@ -284,9 +288,29 @@ class TestRealCapture(DoorSelectorTestCase):
         self.point(sel, 3, side="bottom")
         self.assertEqual(sel.chosen, [2, 3])
 
-    def test_shadow_on_the_real_board_is_not_a_hand(self):
-        mask = ds.hand_mask(noisy(with_shadow(self.canvas), 3), self.reference, self.cfg)
-        self.assertIsNone(ds.find_fingertip(mask, self.cfg))
+    def test_shadows_on_the_real_board_are_not_a_hand(self):
+        for factor in (0.85, 0.6, 0.4, 0.3):
+            for blue in (1.0, 1.15, 1.3):
+                with self.subTest(factor=factor, blue=blue):
+                    img = noisy(with_shadow(self.canvas, factor, blue), 3)
+                    mask = ds.hand_mask(img, self.reference, self.cfg)
+                    self.assertIsNone(ds.find_fingertip(mask, self.cfg))
+
+    def test_light_and_dark_skin_with_its_shadow(self):
+        global SKIN
+        old = SKIN
+        try:
+            for skin in [(150, 180, 225), (170, 190, 215), (110, 140, 190), (80, 110, 160), (60, 80, 120)]:
+                SKIN = skin
+                for door in (0, 1, 3):
+                    with self.subTest(skin=skin, door=door):
+                        tip = self.doors[door]
+                        img = with_hand(with_shadow(self.canvas, 0.5, 1.2), tip, "bottom" if door < 3 else "left")
+                        found = ds.find_fingertip(ds.hand_mask(img, self.reference, self.cfg), self.cfg)
+                        self.assertIsNotNone(found)
+                        self.assertLess(np.hypot(found[0] - tip[0], found[1] - tip[1]), 10, found)
+        finally:
+            SKIN = old
 
 
 # --------------------------------------------------------------------------- live

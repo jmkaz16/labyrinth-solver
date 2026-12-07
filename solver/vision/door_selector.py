@@ -21,13 +21,15 @@ doors.positions_px. The result goes straight to the A* (planning.astar.plan_path
     path_return = plan_path(grid_return, *sel.return_leg())   # exit -> new entrance
 
 1. Reference: the rectified board without hand (and without marble), taken at the start.
-2. Hand: pixels whose Lab colour differs from the reference by more than doors.diff_threshold.
-   The lightness difference is weighted by doors.lightness_weight, and pixels that are only a
-   darker copy of the reference (the 3 BGR channels scaled by about the same factor, spread
-   < doors.shadow_spread) are dropped, so a shadow is not taken as a hand while skin on the
-   black/white floor or on the red walls is. The hand is the biggest blob
-   (>= doors.min_hand_area_px) that reaches the canvas border (an arm always comes from
-   outside the board).
+2. Hand: pixels whose CHROMATICITY (r, g, b = R, G, B / (R + G + B)) differs from the
+   reference by more than doors.chroma_threshold. A shadow makes a pixel darker but keeps its
+   chromaticity, or makes it bluer when the shadow is lit by ambient light (darker and less red:
+   ignored), while skin on the white floor (warmer) or on the red walls (less red but brighter)
+   changes it a lot. Pixels darker than
+   doors.min_brightness (mean of B, G, R) have no reliable colour: there only something much
+   brighter than the reference counts (skin over a dark floor; a shadow is never brighter).
+   The hand is the biggest blob (>= doors.min_hand_area_px) that reaches the canvas border
+   (an arm always comes from outside the board).
 3. Fingertip: the hand pixels furthest from the point where the hand enters the canvas.
 4. Door: the door closest to the fingertip, if closer than doors.snap_px. A door is chosen when
    the fingertip stays on it for doors.dwell_s. Then the hand must leave the board (no hand found)
@@ -65,9 +67,8 @@ DEFAULTS = {
     "match_px": 30,            # a detected gap this close to a door position moves the door to it
     "snap_px": 45,             # fingertip -> door distance to point at that door
     "dwell_s": 1.0,            # time on the door to choose it
-    "diff_threshold": 20.0,    # Lab difference to the reference for a hand pixel
-    "lightness_weight": 0.2,   # weight of the L difference (shadows change mostly L)
-    "shadow_spread": 0.15,     # max spread of the BGR ratios current/reference in a shadow
+    "chroma_threshold": 0.035, # chromaticity change for a hand pixel (neutral shadows: ~0)
+    "min_brightness": 50.0,    # darker pixels are ignored (no reliable colour)
     "min_hand_area_px": 1500,  # smaller changes are not a hand (the marble is ~1500 px)
     "entry_max_px": 40,        # the hand must reach this close to the canvas border
     "reference_frames": 10,    # frames averaged for the reference
@@ -117,21 +118,29 @@ def make_reference(warped_frames: list[np.ndarray]) -> np.ndarray:
     return np.mean(np.stack(warped_frames).astype(np.float32), axis=0).round().astype(np.uint8)
 
 
+def _chromaticity(img: np.ndarray):
+    """(b, g, r, brightness): each channel / their sum (shadow invariant), and mean of B, G, R."""
+    b, g, r = cv2.split(img.astype(np.float32))
+    total = b + g + r + 1e-3
+    return b / total, g / total, r / total, total / 3
+
+
 def hand_mask(warped: np.ndarray, reference: np.ndarray, config: dict) -> np.ndarray:
     """True where the image differs from the empty board (hand, arm, marble...)."""
     dc = _cfg(config)
-    la, aa, ba = cv2.split(cv2.cvtColor(warped, cv2.COLOR_BGR2LAB).astype(np.float32))
-    lr, ar, br = cv2.split(cv2.cvtColor(reference, cv2.COLOR_BGR2LAB).astype(np.float32))
-    w = float(dc["lightness_weight"])
-    dist2 = cv2.magnitude(aa - ar, ba - br) ** 2 + (w * (la - lr)) ** 2
-    changed = dist2 > float(dc["diff_threshold"]) ** 2
-    ratio = [(c + 8) / (r + 8) for c, r in zip(cv2.split(warped.astype(np.float32)),
-                                               cv2.split(reference.astype(np.float32)))]
-    hi, lo = np.maximum(np.maximum(*ratio[:2]), ratio[2]), np.minimum(np.minimum(*ratio[:2]), ratio[2])
-    shadow = (hi < 1.0) & (hi - lo < float(dc["shadow_spread"]))      # darker, same colour
-    m = (changed & ~shadow).astype(np.uint8)
+    cur, ref = _chromaticity(warped), _chromaticity(reference)
+    d = np.sqrt(sum((c - r) ** 2 for c, r in zip(cur[:3], ref[:3])))
+    lo = float(dc["min_brightness"])
+    reliable = (cur[3] >= lo) & (ref[3] >= lo)
+    lit_up = cur[3] > 1.5 * ref[3] + lo          # something bright over a dark place: not a shadow
+    # shadow lit by bluish ambient light: darker, red goes DOWN and blue UP, green almost the same.
+    # Skin is warmer than the floor (red up) and over the red walls it raises green a lot.
+    db, dg, dr = (c - r for c, r in zip(cur[:3], ref[:3]))
+    bluish_shadow = (cur[3] < 0.9 * ref[3]) & (dr <= 0.01) & (db >= 0) & (np.abs(dg) < 0.5 * (db - dr))
+    m = (((d > float(dc["chroma_threshold"])) & reliable & ~bluish_shadow) | lit_up).astype(np.uint8)
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    # bridges the arm where it crosses a wall of almost the same colour (wall ~13 px wide)
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21)))
     return m > 0
 
 

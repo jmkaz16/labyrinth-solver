@@ -117,6 +117,7 @@ tracker:
   parallax_correction: true
   wall_height_mm: 20.0
   ball_diameter_mm: 16.0
+  shadow_v_min: 60
 planning:
   waypoints_px: []
   replan_threshold_px: 25.0
@@ -151,9 +152,8 @@ doors:
   match_px: 30
   snap_px: 45
   dwell_s: 1.0
-  diff_threshold: 20.0
-  lightness_weight: 0.2
-  shadow_spread: 0.15
+  chroma_threshold: 0.035
+  min_brightness: 50.0
   min_hand_area_px: 1500
   entry_max_px: 40
   reference_frames: 10

@@ -139,6 +139,42 @@ class TestDetection(TrackerTestCase):
         self.assertEqual(bt.get_debug()["candidates"], [])
 
 
+class TestShadows(TrackerTestCase):
+    """The marble in the shadow of a wall or a hand: darker, same hue."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg["hsv_ranges"]["ball_green"]["v_min"] = 168     # bright tuning, like colors_tuner
+
+    @staticmethod
+    def shade(img, centre, factor, blue=1.15):
+        m = np.zeros(img.shape[:2], np.float32)
+        cv2.circle(m, centre, 70, 1, -1)
+        m = cv2.GaussianBlur(m, (41, 41), 0)[..., None]
+        k = np.float32([factor * blue, factor, factor / blue])
+        return np.clip(img * (1 - m) + img * k * m, 0, 255).astype(np.uint8)
+
+    def test_marble_in_shadow_is_found(self):
+        for factor in (0.75, 0.55, 0.4):
+            with self.subTest(factor=factor):
+                bt.reset_tracker()
+                img = self.shade(with_ball(self.board, self.cfg, (300, 300)), (300, 300), factor)
+                found, pos, _ = self.track(img, t=0.0)
+                self.assertTrue(found)
+                self.assertLess(np.hypot(pos[0] - 300, pos[1] - 300), 1.5, pos)
+
+    def test_without_the_shadow_minimum_it_is_lost(self):
+        self.cfg["tracker"]["shadow_v_min"] = 255
+        img = self.shade(with_ball(self.board, self.cfg, (300, 300)), (300, 300), 0.55)
+        self.assertFalse(self.track(img, t=0.0)[0])
+
+    def test_shadows_alone_are_not_a_marble(self):
+        img = self.board
+        for c in [(150, 150), (300, 300), (500, 450), (100, 600)]:
+            img = self.shade(img, c, 0.35)
+        self.assertEqual(bt.find_candidates(img, self.valid, self.cfg), [])
+
+
 class TestTracking(TrackerTestCase):
 
     def test_velocity_of_a_rolling_marble(self):

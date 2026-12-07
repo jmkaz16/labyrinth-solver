@@ -8,6 +8,9 @@
 Runs at the control rate (30 Hz) in WAIT_START and PLAYING, after warp_board().
 
 1. Detection (colour + shape): HSV mask hsv_ranges.ball_green inside valid_mask -> open/close
+   The marble is told apart by its hue and saturation; its brightness (V) drops a lot in the
+   shadow of a wall or a hand, so the V minimum is lowered to tracker.shadow_v_min (60) whatever
+   colors_tuner saved (the floor and the walls in shadow stay grey or red, never green).
    -> external contours. For each contour, the smallest circle around its convex hull is the
    marble outline: a glossy marble loses green pixels where it shines (inside or on its edge),
    and a marble against a wall loses the hidden part, but the visible edge still gives the
@@ -48,6 +51,7 @@ DEFAULTS = {
     "alpha": 0.7,                 # position gain of the alpha-beta filter
     "beta": 0.25,                 # velocity gain
     "parallax_correction": True,
+    "shadow_v_min": 60,           # lowest V accepted for the marble (in shadow), see 1.
     "wall_height_mm": 20.0,       # homography plane = top of the red walls
     "ball_diameter_mm": 16.0,
 }
@@ -88,7 +92,9 @@ def find_candidates(warped_frame: np.ndarray, valid_mask: np.ndarray | None, con
     tc = _cfg(config)
     r = float(config["board"]["ball_radius_px"])
     hsv = cv2.cvtColor(warped_frame, cv2.COLOR_BGR2HSV)
-    mask = build_hsv_mask(hsv, config["hsv_ranges"]["ball_green"])
+    green = dict(config["hsv_ranges"]["ball_green"])
+    green["v_min"] = min(int(green["v_min"]), int(tc["shadow_v_min"]))
+    mask = build_hsv_mask(hsv, green)
     if valid_mask is not None:
         mask[~valid_mask.astype(bool)] = 0
     k = np.ones((3, 3), np.uint8)
