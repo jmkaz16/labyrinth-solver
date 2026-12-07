@@ -4,6 +4,17 @@ Design and implementation of a computer vision-based system to guide a marble th
 
 Project for the course *Visión por Computador*, Master's in Automatics and Robotics (ETSII, UPM).
 
+## Repository layout
+
+- `docs/`: project documentation.
+- `experiments/`: data recorded in test runs.
+- `firmware/`: code running on the microcontroller.
+- `hardware/`: physical design files and assembly information.
+- `solver/`: software running on the host.
+- `config/`: system configuration files.
+- `tests/`: automated tests.
+- `tools/`: utility scripts run by hand.
+
 ## Team Members
 
 - **Catalina Morán** – Project Manager ([@keta-mc](https://github.com/keta-mc))
