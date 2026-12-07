@@ -19,7 +19,7 @@ All modules reading or writing positions and tilt commands must adhere to these 
   - **`+Y` Axis:** Down (`0` to `661 px`).
 - **Actuation Units (`pitch`, `roll`):**
   - **Data type:** `float`, expressed in **real board tilt degrees**.
-  - **Allowed range:** `[-max_tilt_deg, +max_tilt_deg]` (`±15.0°`, defined in `settings.yaml` and `config.h`).
+  - **Allowed range:** `[-max_tilt_deg, +max_tilt_deg]` (defined in `settings.yaml` and `config.h`).
 - **Physical Sign Mapping (Image ↔ Platform):** *(Verify polarity on first hardware power-up)*
   - **X Axis (`roll`):** Moving the marble toward **`+X` (right)** lowers the right side of the board $\rightarrow$ **`roll > 0`**. (Toward `-X` / left $\rightarrow$ `roll < 0`).
   - **Y Axis (`pitch`):** Moving the marble toward **`+Y` (down in image / rear)** lowers the bottom side of the board $\rightarrow$ **`pitch < 0`**. (Toward `-Y` / up in image / front $\rightarrow$ `pitch > 0`).
