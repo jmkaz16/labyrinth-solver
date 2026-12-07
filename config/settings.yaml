@@ -126,19 +126,36 @@ planning:
 control:
   loop_hz: 30
   max_tilt_deg: 15.0
+  mode: velocity            # velocity (target = range, gentle speed) | position (legacy PID)
+  # --- velocity mode (solver/control/pid.py)
+  cruise_speed_px_s: 80.0   # speed asked for far from the target (~30 mm/s)
+  approach_gain: 1.5        # 1/s: slower when closer (speed = gain * distance)
+  target_radius_px: 20.0    # inside this the marble is "there": only braked
+  kv: 0.01                  # deg of tilt per px/s of speed error
+  breakaway_rate_deg_s: 3.0 # stopped marble: extra tilt grows this fast until it rolls
+  stuck_speed_px_s: 15.0    # slower than this counts as stopped
+  # --- output smoothing (both modes)
+  output_tau_s: 0.15        # low-pass of the tilt (s)
+  max_rate_deg_s: 30.0      # max tilt increase per second (30 Hz loop: 1 deg per command)
+  fast_release: true        # reducing or reversing the tilt is immediate
+  # --- position mode (legacy)
+  min_tilt_deg: 1.5
+  deadband_px: 15.0
   pid_x:
-    kp: 0.08
-    ki: 0.005
-    kd: 0.04
+    kp: 0.012
+    ki: 0.0
+    kd: 0.012
   pid_y:
-    kp: 0.08
-    ki: 0.005
-    kd: 0.04
+    kp: 0.012
+    ki: 0.0
+    kd: 0.012
 serial:
-  port: COM3
+  port: COM4
   baud_rate: 115200
   timeout_comm: 50
-  units_per_deg: 10.0
+  units_per_deg: 8.6         # mean of the two axes
+  units_per_deg_pitch: 10.0  # measured 2026-12-07: 90 units -> 9.0 deg
+  units_per_deg_roll: 7.2    # measured 2026-12-07: 90 units -> 12.5 deg
 doors:
   positions_px:
   - - 130

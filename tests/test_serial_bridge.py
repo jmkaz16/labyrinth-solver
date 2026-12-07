@@ -92,6 +92,13 @@ class TestFrameFormat(BridgeTestCase):
         self.assertTrue(self.bridge.send_tilt(4.25, -1.8))
         self.assertEqual(self.port.written[-1], b"<42,-18>\n")
 
+    def test_per_axis_units_per_deg(self):
+        # measured: 90 units = 9 deg in pitch (10 units/deg), 12.5 deg in roll (7.2 units/deg)
+        bridge = SerialBridge("COM_TEST", units_per_deg=8.6, units_per_deg_pitch=10.0,
+                              units_per_deg_roll=7.2)
+        bridge.send_tilt(2.0, -2.0)
+        self.assertEqual(bridge._port.written[-1], b"<20,-14>\n")
+
     def test_level_frame(self):
         self.bridge.send_tilt(0.0, 0.0)
         self.assertEqual(self.port.written[-1], b"<0,0>\n")

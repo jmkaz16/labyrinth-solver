@@ -7,6 +7,7 @@ Machine").
     python solver/main.py --dry-run           # no Arduino: commands are only shown
     python solver/main.py --doors b,d         # select mode without pointing (testing)
     python solver/main.py --guide             # run the board placement guide first
+    python solver/main.py --max-tilt 3        # cap the tilt (deg) for the first hardware tests
 
 The board is assumed to be already placed and aligned when main.py starts. To place it, run the
 tool first: python solver/vision/board_guide.py (or main.py --guide).
@@ -60,13 +61,15 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import cv2
-import numpy as np
+os.environ.setdefault("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0")   # fast camera open (utils.py)
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from utils import load_config, open_camera  # noqa: E402
@@ -143,7 +146,18 @@ def next_target(path, pos, config: dict) -> tuple[tuple[int, int], bool]:
 
 
 def tilt(pos, vel, target, dt: float, config: dict) -> tuple[float, float]:
+    """PID output, already smoothed and rate-limited (control.output_tau_s, max_rate_deg_s)."""
     return pid.compute_tilt(pos, vel, target, dt, config)
+
+
+def ease_level(dt: float, config: dict) -> tuple[float, float]:
+    """One step of a slow return to flat, at the same rate limit as the control."""
+    return pid.smooth_output(0.0, 0.0, dt, config)
+
+
+def reset_tilt() -> None:
+    """The platform has just been levelled with <0,0>: the smoothing starts again from flat."""
+    pid.reset_output()
 
 
 def track(canvas: np.ndarray, valid_mask: np.ndarray, config: dict, t: float):
@@ -152,6 +166,7 @@ def track(canvas: np.ndarray, valid_mask: np.ndarray, config: dict, t: float):
 
 def new_game_reset() -> None:
     pid.reset_pid()
+    pid.reset_output()
     bt.reset_tracker()
 
 
@@ -247,7 +262,9 @@ def open_bridge(config: dict, port: str | None):
     from comms.serial_bridge import SerialBridge
     s = config["serial"]
     return SerialBridge(port or s["port"], int(s["baud_rate"]), float(s["timeout_comm"]),
-                        units_per_deg=float(s["units_per_deg"]))
+                        units_per_deg=float(s["units_per_deg"]),
+                        units_per_deg_pitch=s.get("units_per_deg_pitch"),
+                        units_per_deg_roll=s.get("units_per_deg_roll"))
 
 
 # =============================================================================================
@@ -270,6 +287,9 @@ class RunLog:
     def row(self, **kw) -> None:
         if self._f is not None:
             self._w.writerow({k: (f"{v:.3f}" if isinstance(v, float) else v) for k, v in kw.items()})
+            self._rows = getattr(self, "_rows", 0) + 1
+            if self._rows % 30 == 0:
+                self._f.flush()          # Ctrl+C must not leave an empty CSV
 
     def event(self, t: float, state: str, text: str) -> None:
         self.events.append((t, text))
@@ -300,6 +320,7 @@ class Game:
         self.leg_i = 0
         self.message = ""
         self.quit = False
+        self.fps = 0.0                     # measured loop rate (HUD): the control needs ~30 Hz
         self.ball = (False, (0.0, 0.0), (0.0, 0.0))
         self.target = None
         self.command = (0.0, 0.0)
@@ -318,6 +339,7 @@ class Game:
 
     def level(self) -> None:
         self.command = (0.0, 0.0)
+        reset_tilt()
         self.bridge.send_tilt(0.0, 0.0)
 
     def set_route(self, labels: list[str], t: float = 0.0) -> bool:
@@ -348,6 +370,8 @@ class Game:
         start_pressed = key == KEY_SPACE or "BTN_START" in rx
         dt = 0.0 if self._t_prev is None else max(1e-3, t - self._t_prev)
         self._t_prev = t
+        if dt > 0.0:
+            self.fps = 1.0 / dt if self.fps == 0.0 else 0.9 * self.fps + 0.1 / dt
 
         if key in (ord("q"), ord("Q")):
             self.level()
@@ -440,9 +464,10 @@ class Game:
             self._finish_leg(t, "by hand")
             return
         if not found:
-            self.level()
+            self.command = ease_level(dt, self.cfg)          # slowly back to flat
+            self.bridge.send_tilt(*self.command)
             self._in_goal_since = None
-            self.message = "marble lost: platform level until it is seen again"
+            self.message = "marble lost: platform levelling until it is seen again"
             return
 
         done = self._leg_done(pos, t)
@@ -528,7 +553,8 @@ class Game:
             cv2.circle(img, self.leg.goal_px, int(self.gc["door_radius_px"]), (0, 0, 255), 2)
         if self.target is not None and self.state in (PLAYING, RETURN):
             cv2.drawMarker(img, tuple(int(v) for v in self.target), (0, 0, 255), cv2.MARKER_CROSS, 18, 2)
-        lines = [f"{self.state}  mode={self.mode}  pitch {self.command[0]:+.1f}  roll {self.command[1]:+.1f}",
+        lines = [f"{self.state}  mode={self.mode}  pitch {self.command[0]:+.1f}  roll {self.command[1]:+.1f}"
+                 f"  {self.fps:.0f} Hz",
                  self.message]
         for i, text in enumerate(lines):
             cv2.putText(img, text, (8, 18 + 20 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
@@ -545,6 +571,18 @@ class Camera:
     def __init__(self, config: dict, camera_id: int | None):
         self.cfg = config
         self.cap = open_camera(config, camera_id)
+
+    def info(self, n: int = 30) -> str:
+        """Real camera rate: 1280x720 without MJPG falls back to ~10 fps on USB 2."""
+        c = int(self.cap.get(cv2.CAP_PROP_FOURCC))
+        fourcc = "".join(chr((c >> 8 * i) & 0xFF) for i in range(4)) if c > 0 else "?"
+        fourcc = fourcc if fourcc.isprintable() and fourcc.strip() else "?"
+        fourcc = f"{self.cap.getBackendName()}/{fourcc}"
+        t = time.perf_counter()
+        got = sum(1 for _ in range(n) if self.cap.read()[0])
+        fps = got / max(1e-6, time.perf_counter() - t)
+        return (f"camera {int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))}x{int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))}"
+                f" {fourcc}, {fps:.1f} fps measured")
 
     def canvas(self) -> np.ndarray | None:
         ok, frame = self.cap.read()
@@ -612,6 +650,9 @@ def select_route(game: Game, cam: Camera, fixed: list[str] | None) -> bool:
 
 def run(args) -> int:
     config = load_config()
+    if args.max_tilt is not None:      # first hardware tests: cap the PID output
+        config["control"]["max_tilt_deg"] = min(float(args.max_tilt),
+                                                float(config["control"]["max_tilt_deg"]))
     gc = game_cfg(config)
     mode = args.mode or gc["mode"]
     fixed = [x for x in args.doors.split(",")] if args.doors else None
@@ -622,9 +663,13 @@ def run(args) -> int:
     window = "labyrinth solver"
     try:
         # ---------------- INIT
-        log.event(0.0, INIT, f"mode {mode}, {'dry run' if args.dry_run else 'serial'}")
+        log.event(0.0, INIT, f"mode {mode}, {'dry run' if args.dry_run else 'serial'}, "
+                             f"max tilt {config['control']['max_tilt_deg']} deg, "
+                             f"units_per_deg pitch {config['serial'].get('units_per_deg_pitch', config['serial']['units_per_deg'])}"
+                             f" roll {config['serial'].get('units_per_deg_roll', config['serial']['units_per_deg'])}")
         bridge.send_tilt(0.0, 0.0)                           # level (FR-1.004)
         cam = Camera(config, args.camera)
+        log.event(0.0, INIT, cam.info())
         if args.guide and not run_guide(cam, config):
             log.event(0.0, INIT, "placement cancelled")
             return 1
@@ -666,6 +711,8 @@ def main() -> int:
     parser.add_argument("--port", default=None, help="serial port (default: serial.port)")
     parser.add_argument("--doors", default=None, help="fixed route, e.g. a,d,c (no pointing)")
     parser.add_argument("--guide", action="store_true", help="run the board placement guide first")
+    parser.add_argument("--max-tilt", type=float, default=None,
+                        help="cap control.max_tilt_deg (deg) for this run, e.g. 3 for a first test")
     return run(parser.parse_args())
 
 

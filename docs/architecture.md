@@ -12,7 +12,7 @@ rectified canvas 640x661 px
    ├─ INIT, empty board ─► map_builder: maze grid + return grid ─► door_selector: doors a–d
    ├─ SELECT ───────────► door_selector (finger pointing) or game.tour ─► A* route (legs)
    └─ PLAYING / RETURN, 30 Hz:
-        track_ball ─► get_next_target (A* path) ─► compute_tilt (PID) ─► SerialBridge.send_tilt
+        track_ball ─► get_next_target (A* path) ─► compute_tilt ─► SerialBridge.send_tilt
                                                                           │ "<pitch,roll>\n" (integer units)
                                                                           ▼
                                               Arduino: tiltSmooth on 6 servos, replies "K", 250 ms watchdog
@@ -74,7 +74,7 @@ All positions exchanged between PC modules are **pixels `(x, y)` of the rectifie
 
 ### Homography (`solver/vision/homography.py`)
 
-- **Camera capture:** `1280 × 720 px`. Lens distortion is removed with `camera.camera_matrix` and `camera.dist_coeffs` (from `tools/calibrate_lens.py`).
+- **Camera capture:** `1280 × 720 px` at 30 fps. On Windows `open_camera` uses Media Foundation: with DirectShow this camera ignores MJPG and sends YUY2, which is only 10 fps at this size. `OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS=0` (set before importing cv2) makes it open in about 1 s instead of 19 s. Lens distortion is removed with `camera.camera_matrix` and `camera.dist_coeffs` (from `tools/calibrate_lens.py`).
 - **Plane:** the **top of the red maze walls**. Its 4 points are the **4 outer corners of the red maze rectangle**, found in the image and mapped to `board.red_corner_dst_px` (clockwise from top-left, from the STL):
 
   | Corner | Canvas px |
@@ -304,14 +304,28 @@ planning:
 control:
   loop_hz: 30
   max_tilt_deg: 15.0
-  pid_x: {kp: 0.08, ki: 0.005, kd: 0.04}   # outputs roll
-  pid_y: {kp: 0.08, ki: 0.005, kd: 0.04}   # outputs pitch
+  mode: velocity             # velocity (target = range, gentle speed) | position (legacy PID)
+  cruise_speed_px_s: 80.0    # velocity mode: speed asked for far from the target
+  approach_gain: 1.5         #   1/s: slower when closer
+  target_radius_px: 20.0     #   inside this the marble is "there": only braked
+  kv: 0.01                   #   deg of tilt per px/s of speed error
+  breakaway_rate_deg_s: 3.0  #   stopped marble: extra tilt grows this fast until it rolls
+  stuck_speed_px_s: 15.0
+  output_tau_s: 0.15         # smoothing: low-pass of the tilt (s)
+  max_rate_deg_s: 30.0       #   max tilt increase per second (1 deg per command at 30 Hz)
+  fast_release: true         #   reducing or reversing the tilt is immediate
+  min_tilt_deg: 1.5          # position mode only
+  deadband_px: 15.0
+  pid_x: {kp: 0.012, ki: 0.0, kd: 0.012}   # position mode: outputs roll
+  pid_y: {kp: 0.012, ki: 0.0, kd: 0.012}   # position mode: outputs pitch
 
 serial:
-  port: COM3                 # /dev/ttyACM0 on Linux
+  port: COM4                 # /dev/ttyACM0 on Linux
   baud_rate: 115200
   timeout_comm: 50           # ms
-  units_per_deg: 10.0        # firmware units per board degree (measure on the platform)
+  units_per_deg: 8.6         # firmware units per board degree (fallback)
+  units_per_deg_pitch: 10.0  # measured: 90 units -> 9.0 deg
+  units_per_deg_roll: 7.2    # measured: 90 units -> 12.5 deg
 
 doors:
   positions_px: [[130, 83], [345, 83], [548, 83], [355, 578]]   # a, b, c, d
@@ -419,14 +433,31 @@ def get_next_target(path_px, current_pos_px, lookahead_px=35.0, replan_threshold
 
 `main.py` calls `plan_route` with the 4 doors of `door_selector.door_positions`, in order a–d, so the letters A–D are the doors a–d. Replanning from the marble uses `plan_path`.
 
-### PID (`solver/control/pid.py`)
+### Tilt controller (`solver/control/pid.py`)
 
-Two decoupled loops: `X → roll` and `Y → pitch`. The D term uses the measured marble velocity.
+`control.mode` selects the control law.
+
+**`velocity` (default).** The target is a **range**, not a point. The marble is asked for a gentle speed toward the target, `min(cruise_speed_px_s, approach_gain × (d − target_radius_px))`, and zero inside `target_radius_px`. The tilt is `kv × (desired velocity − measured velocity)` per axis.
+- Far from the target the marble rolls at cruise speed instead of accelerating at full tilt.
+- Near the target it slows down. Inside the radius it is only braked.
+- **Breakaway:** a stopped marble does not roll with a small tilt, because of static friction. While it is stopped (slower than `stuck_speed_px_s`) outside the radius, an extra tilt toward the target grows at `breakaway_rate_deg_s`. It is dropped as soon as the marble rolls. No friction value has to be known.
+
+**`position` (legacy).** Two decoupled PIDs on the position error: `X → roll` and `Y → pitch`. The D term uses the measured velocity. A stopped marble farther than `deadband_px` gets at least `min_tilt_deg` on each axis.
+
+**Output smoothing (both modes).** A first-order low-pass filter (`output_tau_s`) and a limit on how fast the tilt grows (`max_rate_deg_s`). With `fast_release`, only tilting *more* is smoothed: reducing or reversing the tilt is immediate, so a marble that has just broken free is not pushed further.
+- `reset_pid()` is called at every leg. It does not reset the smoothing, so a new leg starts from the current tilt.
+- `reset_output()` resets the smoothing. `main.py` calls it whenever it levels the platform with `<0,0>`.
+- When the marble is lost, the platform goes back to flat through the same smoothing.
+
+**Loop rate matters.** The loop rate is shown on the HUD. The plant is fast (1° of tilt ≈ 300 px/s² of marble acceleration), so the gain that stays stable depends on latency. With ~300 ms of latency (10 Hz) `kv` must stay around 0.01 or lower. `tests/test_pid.py` simulates the loop with latency and static friction.
 
 ```python
 def compute_tilt(current_pos_px, current_vel_px_s, target_px, dt: float, config: dict) -> tuple[float, float]:
-    """(pitch, roll) in board degrees, clamped to ±control.max_tilt_deg."""
-def reset_pid() -> None:
+    """(pitch, roll) in board degrees, clamped to ±control.max_tilt_deg and smoothed."""
+def desired_velocity(pos, target, control: dict) -> tuple[float, float]:   # velocity mode
+def smooth_output(pitch, roll, dt: float, config: dict) -> tuple[float, float]:   # also used to level slowly
+def reset_pid() -> None:                          # integrators and breakaway
+def reset_output(pitch=0.0, roll=0.0) -> None:    # smoothing memory (platform levelled)
 ```
 
 ### Serial bridge (`solver/comms/serial_bridge.py`)
@@ -434,7 +465,8 @@ def reset_pid() -> None:
 ```python
 class SerialBridge:
     def __init__(self, port: str, baud_rate: int = 115200, timeout_comm: float = 50.0,
-                 *, units_per_deg: float) -> None: ...
+                 *, units_per_deg: float, units_per_deg_pitch: float | None = None,
+                 units_per_deg_roll: float | None = None) -> None: ...   # per-axis factors override
     def poll_rx(self) -> list[str]:                     # non-blocking; updates the ACK state
     def deg_to_units(self, deg: float) -> int:          # round(deg * units_per_deg), clamped to ±90
     def send_tilt(self, pitch: float, roll: float) -> bool:   # "<p,r>\n" if ACK received or timeout elapsed
@@ -504,7 +536,7 @@ class Stewart {
 
 ## Tests (`tests/`)
 
-Run from the repository root with `python -m unittest discover -s tests` (154 tests). The real-capture tests read images from `experiments/` and are skipped if the image is missing.
+Run from the repository root with `python -m unittest discover -s tests` (170 tests). The real-capture tests read images from `experiments/` and are skipped if the image is missing.
 
 | File | Covers |
 | :--- | :--- |
@@ -514,6 +546,6 @@ Run from the repository root with `python -m unittest discover -s tests` (154 te
 | `test_ball_tracker.py` | Detection, filter, parallax, shadows |
 | `test_door_selector.py` | Hand mask (shadows, skin tones), fingertip, dwell selection |
 | `test_astar.py` | Paths, `plan_route` |
-| `test_pid.py` | Signs, clamping, reset |
+| `test_pid.py` | Signs, clamping, reset, velocity mode, output smoothing, friction, closed loop with latency and friction |
 | `test_serial_bridge.py`, `test_serial_link.py`, `test_units_per_deg.py` | Frames, ACK/timeout, unit conversion |
 | `test_main.py` | Routes, start, legs, full tour, select approach legs, lost marble, keys, HUD |

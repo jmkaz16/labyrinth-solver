@@ -21,11 +21,17 @@ MAX_UNITS = 90  # firmware frame range [-90, +90] (arduino_firmware.ino, tiltSmo
 
 class SerialBridge:
     def __init__(self, port: str, baud_rate: int = 115200, timeout_comm: float = 50.0,
-                 *, units_per_deg: float) -> None:
-        if units_per_deg <= 0:
+                 *, units_per_deg: float, units_per_deg_pitch: float | None = None,
+                 units_per_deg_roll: float | None = None) -> None:
+        """units_per_deg: firmware units per board degree. The two axes of the platform do not
+        tilt the same (measured: 90 units = 9 deg in pitch, 12.5 deg in roll), so
+        units_per_deg_pitch / units_per_deg_roll override it per axis when given."""
+        self.units_per_deg = float(units_per_deg)
+        self.units_per_deg_pitch = float(units_per_deg_pitch or units_per_deg)
+        self.units_per_deg_roll = float(units_per_deg_roll or units_per_deg)
+        if min(self.units_per_deg, self.units_per_deg_pitch, self.units_per_deg_roll) <= 0:
             raise ValueError("units_per_deg must be > 0")
         self.timeout_s = float(timeout_comm) / 1000.0
-        self.units_per_deg = float(units_per_deg)
 
         self.waiting_ack = False      # a frame was sent and its "K" has not arrived yet
         self.last_send_time = 0.0
@@ -57,8 +63,8 @@ class SerialBridge:
         return lines
 
     # ------------------------------------------------------------------ TX
-    def deg_to_units(self, deg: float) -> int:
-        units = round(float(deg) * self.units_per_deg)
+    def deg_to_units(self, deg: float, factor: float | None = None) -> int:
+        units = round(float(deg) * (self.units_per_deg if factor is None else factor))
         return max(-MAX_UNITS, min(MAX_UNITS, units))
 
     def send_tilt(self, pitch: float, roll: float) -> bool:
@@ -70,7 +76,8 @@ class SerialBridge:
                 return False
             self.timeouts += 1
 
-        p_units, r_units = self.deg_to_units(pitch), self.deg_to_units(roll)
+        p_units = self.deg_to_units(pitch, self.units_per_deg_pitch)
+        r_units = self.deg_to_units(roll, self.units_per_deg_roll)
         try:
             self._port.write(f"<{p_units},{r_units}>\n".encode("ascii"))
         except serial.SerialTimeoutException:
