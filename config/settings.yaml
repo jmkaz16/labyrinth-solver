@@ -27,7 +27,7 @@ board:
   grid_cell_px: 5
   ball_radius_px: 22
   wall_inflation_px: 20
-  return_inflation_px: 18
+  return_inflation_px: 15
   wall_thickness_mm: 5.0
   aruco_mask: false
   aruco_ids:
@@ -156,3 +156,19 @@ doors:
   min_hand_area_px: 1500
   entry_max_px: 40
   reference_frames: 10
+game:
+  mode: select
+  tour:
+  - a
+  - d
+  - b
+  - d
+  - c
+  - d
+  - a
+  start_tolerance_px: 40.0
+  door_radius_px: 35.0
+  goal_hold_s: 0.3
+  replan_interval_s: 0.3
+  reference_frames: 10
+  log_dir: logs
