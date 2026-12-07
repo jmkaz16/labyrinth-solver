@@ -1,0 +1,205 @@
+"""
+planning/astar.py  ·  Planificación de trayectoria A* (SPEC §6)
+
+    plan_path(grid, start_px, goal_px, waypoints_px=None)                    -> list[(x, y)]
+    get_next_target(path_px, current_pos_px, lookahead_px, replan_threshold_px) -> ((xt, yt), needs_replan)
+
+- grid: uint8 (132, 128) de map_builder, grid[fila_y, col_x], 0 = libre, 1 = obstáculo ya dilatado.
+- Todas las posiciones de entrada y salida van en píxeles (x, y) del lienzo rectificado 640x661.
+- A* 8-conexo con heurística octil y sin cortar esquinas en diagonal.
+- Pasa en orden por waypoints_px antes de ir a goal_px.
+- Recuperación BFS: si la canica (o un waypoint / la meta) cae en una celda dilatada por inercia,
+  se parte de la celda libre más cercana.
+- get_next_target marca needs_replan cuando la desviación supera replan_threshold_px.
+
+Motor: librería python-astar (`pip install astar`). Si no está instalada se usa una
+implementación interna con la misma interfaz.
+"""
+from __future__ import annotations
+
+import heapq
+import math
+from collections import deque
+
+import numpy as np
+
+from utils import load_config
+
+try:
+    from astar import find_path as _lib_find_path
+    BACKEND = "python-astar"
+except ImportError:  # pragma: no cover
+    _lib_find_path = None
+    BACKEND = "interno"
+
+# plan_path no recibe config (firma del SPEC), así que el tamaño de celda se lee de settings.yaml.
+CELL_PX = int(load_config()["board"]["grid_cell_px"])
+_SQRT2 = math.sqrt(2.0)
+_NEIGHBORS_8 = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
+
+
+# ---------------------------------------------------------------------------------------------
+# Conversión píxel <-> celda
+# ---------------------------------------------------------------------------------------------
+def px_to_cell(p_px) -> tuple[int, int]:
+    """(x, y) en px -> (fila, col)."""
+    x, y = p_px
+    return int(y // CELL_PX), int(x // CELL_PX)
+
+
+def cell_to_px(rc) -> tuple[int, int]:
+    """(fila, col) -> centro de la celda (x, y) en px."""
+    r, c = rc
+    return int(c * CELL_PX + CELL_PX // 2), int(r * CELL_PX + CELL_PX // 2)
+
+
+def nearest_free_cell(grid: np.ndarray, rc) -> tuple[int, int] | None:
+    """Recuperación BFS: celda libre más cercana a rc expandiendo en 8-vecindad.
+
+    Si la canica está en una celda dilatada, como mucho está a wall_inflation_px de su pasillo,
+    mientras que el pasillo del otro lado queda al menos a pared + inflado; por eso la primera
+    celda libre que encuentra el BFS es la de su propio pasillo.
+    """
+    H, W = grid.shape
+    start = (min(max(int(rc[0]), 0), H - 1), min(max(int(rc[1]), 0), W - 1))
+    if grid[start] == 0:
+        return start
+    seen = {start}
+    q = deque([start])
+    while q:
+        r, c = q.popleft()
+        for dr, dc in _NEIGHBORS_8:
+            nb = (r + dr, c + dc)
+            if 0 <= nb[0] < H and 0 <= nb[1] < W and nb not in seen:
+                if grid[nb] == 0:
+                    return nb
+                seen.add(nb)
+                q.append(nb)
+    return None
+
+
+# ---------------------------------------------------------------------------------------------
+# Núcleo A*
+# ---------------------------------------------------------------------------------------------
+def _find_path_interno(start, goal, neighbors_fnct, heuristic_cost_estimate_fnct, distance_between_fnct):
+    """A* de respaldo con la misma interfaz que astar.find_path."""
+    if start == goal:
+        return [start]
+    g = {start: 0.0}
+    parent = {start: None}
+    open_q = [(heuristic_cost_estimate_fnct(start, goal), 0, start)]
+    closed = set()
+    tie = 0
+    while open_q:
+        _, _, cur = heapq.heappop(open_q)
+        if cur in closed:
+            continue
+        if cur == goal:
+            out = []
+            while cur is not None:
+                out.append(cur)
+                cur = parent[cur]
+            return out[::-1]
+        closed.add(cur)
+        for nb in neighbors_fnct(cur):
+            if nb in closed:
+                continue
+            ng = g[cur] + distance_between_fnct(cur, nb)
+            if ng < g.get(nb, math.inf):
+                g[nb] = ng
+                parent[nb] = cur
+                tie += 1
+                heapq.heappush(open_q, (ng + heuristic_cost_estimate_fnct(nb, goal), tie, nb))
+    return None
+
+
+def _plan_cells(grid: np.ndarray, start_rc, goal_rc) -> list[tuple[int, int]]:
+    H, W = grid.shape
+    free = grid == 0
+
+    def neighbors(n):
+        r, c = n
+        for dr, dc in _NEIGHBORS_8:
+            rr, cc = r + dr, c + dc
+            if not (0 <= rr < H and 0 <= cc < W) or not free[rr, cc]:
+                continue
+            if dr and dc and not (free[r + dr, c] and free[r, c + dc]):
+                continue  # sin cortar esquinas
+            yield rr, cc
+
+    def distance_between(a, b):
+        return _SQRT2 if (a[0] != b[0] and a[1] != b[1]) else 1.0
+
+    def heuristic(a, b):  # distancia octil (admisible en 8-vecindad)
+        dy, dx = abs(a[0] - b[0]), abs(a[1] - b[1])
+        return max(dx, dy) + (_SQRT2 - 1.0) * min(dx, dy)
+
+    finder = _lib_find_path if _lib_find_path is not None else _find_path_interno
+    path = finder(start_rc, goal_rc, neighbors_fnct=neighbors,
+                  heuristic_cost_estimate_fnct=heuristic, distance_between_fnct=distance_between)
+    return list(path) if path is not None else []
+
+
+# ---------------------------------------------------------------------------------------------
+# API del contrato
+# ---------------------------------------------------------------------------------------------
+def plan_path(
+    grid: np.ndarray,
+    start_px: tuple[float, float],
+    goal_px: tuple[int, int],
+    waypoints_px: list[tuple[int, int]] | None = None
+) -> list[tuple[int, int]]:
+    """Returns ordered list of cell-center waypoints [(x0, y0), ...] in pixels, or [] if no path exists."""
+    cells = []
+    for p in [start_px, *(waypoints_px or []), goal_px]:
+        rc = nearest_free_cell(grid, px_to_cell(p))
+        if rc is None:
+            return []
+        cells.append(rc)
+
+    full: list[tuple[int, int]] = []
+    for a, b in zip(cells[:-1], cells[1:]):
+        seg = _plan_cells(grid, a, b)
+        if not seg:
+            return []
+        full.extend(seg if not full else seg[1:])  # sin repetir el punto de unión
+    return [cell_to_px(rc) for rc in full]
+
+
+# Estado interno del seguidor: índice de avance sobre la ruta actual. Evita que el punto más
+# cercano "salte" a un tramo de la ruta que pasa al otro lado de una pared.
+_follower = {"path": None, "idx": 0}
+
+
+def get_next_target(
+    path_px: list[tuple[int, int]],
+    current_pos_px: tuple[float, float],
+    lookahead_px: float = 35.0,
+    replan_threshold_px: float = 25.0
+) -> tuple[tuple[int, int], bool]:
+    """Returns (target_px, needs_replan) where needs_replan is True if deviation > replan_threshold_px."""
+    if not path_px:
+        return (int(current_pos_px[0]), int(current_pos_px[1])), True
+
+    if _follower["path"] is not path_px:  # ruta nueva (plan_path o replanificación)
+        _follower["path"] = path_px
+        _follower["idx"] = 0
+
+    P = np.asarray(path_px, dtype=float)
+    s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]  # longitud de arco acumulada
+    pos = np.asarray(current_pos_px, dtype=float)
+
+    # Punto más cercano buscado solo en una ventana (en longitud de arco) alrededor del avance
+    i = _follower["idx"]
+    window = np.flatnonzero((s >= s[i] - replan_threshold_px) &
+                            (s <= s[i] + 2.0 * (lookahead_px + replan_threshold_px)))
+    d = np.hypot(*(P[window] - pos).T)
+    k = int(window[int(d.argmin())])
+    deviation = float(d.min())
+    _follower["idx"] = max(i, k)  # el avance nunca retrocede
+
+    # Objetivo: lookahead_px por delante a lo largo de la ruta (o el último punto)
+    ahead = np.flatnonzero(s >= s[k] + lookahead_px)
+    j = int(ahead[0]) if len(ahead) else len(P) - 1
+    xt, yt = path_px[j]
+    return (int(xt), int(yt)), deviation > replan_threshold_px
