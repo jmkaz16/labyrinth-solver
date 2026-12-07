@@ -28,11 +28,12 @@ import time
 import unittest
 from pathlib import Path
 
-SOLVER_DIR = Path(__file__).resolve().parents[1] / "solver"
+SOLVER_DIR = Path(__file__).resolve().parents[1]
 if str(SOLVER_DIR) not in sys.path:
     sys.path.insert(0, str(SOLVER_DIR))
 
-from utils import load_config  # noqa: E402
+from solver.utils import load_config
+from solver.comms import SerialBridge
 
 FRAME_PERIOD_S = 1.0 / 30.0     # control loop rate (SPEC section 3)
 BOOT_TIMEOUT_S = 4.0            # the UNO resets when the port is opened
@@ -263,7 +264,7 @@ def run_manual(bridge, report: Report) -> None:
 
 def run_hardware(port: str, baud: int, timeout_comm_ms: float, units_per_deg: float,
                  seconds: float, tilt_deg: float) -> int:
-    from comms.serial_bridge import SerialBridge
+    
 
     report = Report()
     timeout_s = timeout_comm_ms / 1000.0

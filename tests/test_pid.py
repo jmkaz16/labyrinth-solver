@@ -11,12 +11,12 @@ import sys
 import unittest
 from pathlib import Path
 
-SOLVER_DIR = Path(__file__).resolve().parents[1] / "solver"
+SOLVER_DIR = Path(__file__).resolve().parents[1]
 if str(SOLVER_DIR) not in sys.path:
     sys.path.insert(0, str(SOLVER_DIR))
 
-from control.pid import compute_tilt, desired_velocity, reset_output, reset_pid, smooth_output  # noqa: E402
-from utils import load_config  # noqa: E402
+from solver.control import compute_tilt, desired_velocity, reset_output, reset_pid, smooth_output
+from solver.utils import load_config
 
 DT = 1.0 / 30.0  # 30 Hz control loop (SPEC section 3)
 

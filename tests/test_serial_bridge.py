@@ -13,13 +13,13 @@ from unittest import mock
 
 import serial
 
-SOLVER_DIR = Path(__file__).resolve().parents[1] / "solver"
+SOLVER_DIR = Path(__file__).resolve().parents[1]
 if str(SOLVER_DIR) not in sys.path:
     sys.path.insert(0, str(SOLVER_DIR))
 
-from comms import serial_bridge  # noqa: E402
-from comms.serial_bridge import SerialBridge  # noqa: E402
-from utils import load_config  # noqa: E402
+from solver.comms import serial_bridge  # noqa: E402
+from solver.comms import SerialBridge  # noqa: E402
+from solver.utils import load_config  # noqa: E402
 
 
 class FakeSerial:

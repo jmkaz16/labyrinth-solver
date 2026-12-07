@@ -29,11 +29,11 @@ import time
 import unittest
 from pathlib import Path
 
-SOLVER_DIR = Path(__file__).resolve().parents[1] / "solver"
+SOLVER_DIR = Path(__file__).resolve().parents[1]
 if str(SOLVER_DIR) not in sys.path:
     sys.path.insert(0, str(SOLVER_DIR))
 
-from utils import load_config  # noqa: E402
+from solver.utils import load_config  # noqa: E402
 
 FRAME_PERIOD_S = 1.0 / 30.0  # same rate as the control loop
 BOOT_WAIT_S = 2.5            # the UNO resets when the port is opened

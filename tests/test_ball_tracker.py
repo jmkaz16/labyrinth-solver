@@ -26,16 +26,15 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-REPO = Path(__file__).resolve().parents[1]
-SOLVER_DIR = REPO / "solver"
-for p in (SOLVER_DIR, REPO):
+SOLVER_DIR = Path(__file__).resolve().parents[1]
+for p in (SOLVER_DIR):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tests.test_homography import FLOOR, GREEN, make_canvas  # noqa: E402
-from utils import load_config, open_camera  # noqa: E402
-from vision import ball_tracker as bt  # noqa: E402
-from vision import homography as hg  # noqa: E402
+from tests.test_homography import FLOOR, GREEN, make_canvas
+from solver.utils import load_config, open_camera
+from solver.vision import ball_tracker as bt 
+from solver.vision import homography as hg
 
 WHITE = (235, 235, 235)
 DT = 1.0 / 30
