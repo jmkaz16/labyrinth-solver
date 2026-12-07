@@ -24,7 +24,8 @@ nueva y la canica vuelve por el retorno desde la salida anterior:
 
 Codificación de las rejillas (SPEC §2): uint8 (132, 128), grid[fila_y, col_x],
     0 = suelo libre: todo lo que no es pared (la cámara real ve el suelo NEGRO; también vale blanco)
-    1 = obstáculo: paredes rojas y azules dilatadas board.wall_inflation_px, exterior del marco,
+    1 = obstáculo: paredes rojas y azules dilatadas board.wall_inflation_px (laberinto) o
+        board.return_inflation_px (retorno; por defecto igual que el laberinto), exterior del marco,
         zonas de los ArUco y la zona que no corresponde a esa rejilla.
 Cada celda toma el valor del píxel central de su bloque de grid_cell_px x grid_cell_px.
 """
@@ -69,7 +70,8 @@ def _board_region_mask(config: dict) -> np.ndarray:
     return region
 
 
-def _segment(warped_frame: np.ndarray, config: dict) -> dict:
+def _segment(warped_frame: np.ndarray, config: dict, inflation_px: int | None = None,
+             board_region: bool = True, require_white: bool = False) -> dict:
     """Máscaras en px: suelo libre, meta, paredes rojas y obstáculos ya dilatados.
 
     Las PAREDES se detectan por color (rojo y azul) y el suelo es todo lo demás dentro del marco.
@@ -91,12 +93,19 @@ def _segment(warped_frame: np.ndarray, config: dict) -> dict:
     blue = _clean_walls(build_hsv_mask(hsv, hsv_r["wall_outer_blue"]) > 0, band)
     goal = build_hsv_mask(hsv, hsv_r["goal_green"]) > 0
 
-    free = ~(red | blue) & _board_region_mask(config)
+    free = ~(red | blue)
+    if board_region:              # laberinto y huecos: dentro del rectángulo de aruco_dst_pts
+        free &= _board_region_mask(config)
+    if require_white:             # RETORNO: además, el suelo tiene que ser BLANCO (hsv_ranges.floor_white).
+        # Lo que no es blanco (mesa, rotulador...) cuenta como pared. Se quitan las motas pequeñas
+        # no blancas (ruido, sombras sueltas) para que no cierren el carril.
+        not_white = _clean_walls(build_hsv_mask(hsv, hsv_r["floor_white"]) == 0, band)
+        free &= ~not_white
 
-    r = int(b["wall_inflation_px"])
+    r = int(b["wall_inflation_px"] if inflation_px is None else inflation_px)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
     inflated = cv2.dilate((~free).astype(np.uint8), kernel) > 0
-    return {"free": free, "goal": goal & free, "red": red, "inflated": inflated}
+    return {"free": free, "goal": goal & free, "red": red, "blue": blue, "inflated": inflated}
 
 
 def _clean_walls(mask: np.ndarray, band: int) -> np.ndarray:
@@ -128,6 +137,38 @@ def _maze_box(red: np.ndarray, min_area_px: int) -> tuple[int, int, int, int]:
 def _wall_band_px(config: dict) -> int:
     """Grosor de la pared del marco del laberinto en px (board.wall_thickness_mm)."""
     return max(1, int(round(float(config["board"]["wall_thickness_mm"]) * _px_per_mm(config))))
+
+
+# ---------------------------------------------------------------------------------------------
+# Límite exterior del RETORNO. Hay dos opciones; build_return_grid usa UNA (ver allí).
+# ---------------------------------------------------------------------------------------------
+def _envelope(walls: np.ndarray) -> np.ndarray:
+    """OPCIÓN A · Envolvente convexa ("goma elástica") de todas las paredes rojas y azules: True dentro.
+    Aguanta cortes en la línea azul, pero en las esquinas sin tablero deja dentro un triángulo de mesa."""
+    out = np.zeros(walls.shape, np.uint8)
+    pts = cv2.findNonZero(walls.astype(np.uint8))
+    if pts is not None:
+        cv2.fillConvexPoly(out, cv2.convexHull(pts), 1)
+    return out > 0
+
+
+def _enclosed(walls: np.ndarray) -> np.ndarray:
+    """OPCIÓN B · Relleno: True en lo que está completamente ENCERRADO por las paredes (rojo + azul).
+    Se rellena desde el borde de la imagen por todo lo que no es pared; lo que no se alcanza está
+    dentro. Sigue la forma exacta del tablero, pero si la línea azul tiene un corte, el relleno
+    entra por él y esa zona deja de contar como retorno."""
+    passable = np.pad((~walls).astype(np.uint8), 1, constant_values=1)   # marco libre alrededor
+    mask = np.zeros((passable.shape[0] + 2, passable.shape[1] + 2), np.uint8)
+    cv2.floodFill(passable, mask, (0, 0), 2)                             # 2 = alcanzado desde fuera
+    outside = passable[1:-1, 1:-1] == 2
+    return ~outside
+
+
+def _return_inflation_px(config: dict) -> int:
+    """Engordado del carril de retorno: board.return_inflation_px si existe; si no, el mismo
+    que el laberinto (board.wall_inflation_px)."""
+    b = config["board"]
+    return int(b.get("return_inflation_px", b["wall_inflation_px"]))
 
 
 def _to_grid(obstacle: np.ndarray, config: dict) -> np.ndarray:
@@ -171,13 +212,21 @@ def build_occupancy_grid(
 
 def build_return_grid(warped_frame: np.ndarray, config: dict) -> np.ndarray:
     """Rejilla (132, 128) del camino de retorno: libre solo el carril exterior y los huecos del
-    marco del laberinto (franja de wall_thickness_mm del borde del cuadrado rojo)."""
-    s = _segment(warped_frame, config)
+    marco del laberinto (franja de wall_thickness_mm del borde del cuadrado rojo).
+    Las paredes se engordan board.return_inflation_px (o wall_inflation_px si no está).
+    Límite exterior (no el rectángulo de los ArUco): el retorno es solo lo que queda ENTRE el
+    cuadrado rojo y la línea azul, y además tiene que ser suelo BLANCO (hsv_ranges.floor_white). Opción activa: B (relleno). La A (envolvente) está comentada."""
+    s = _segment(warped_frame, config, _return_inflation_px(config), board_region=False, require_white=True)
     x0, y0, x1, y1 = _maze_box(s["red"], _wall_band_px(config) ** 2)
     band = _wall_band_px(config)
     interior = np.zeros_like(s["free"])  # cuadrado del laberinto sin la franja del marco
     interior[y0 + band:y1 - band + 1, x0 + band:x1 - band + 1] = True
-    return _to_grid(s["inflated"] | interior, config)
+    # --- OPCIÓN A (envolvente convexa) · DESACTIVADA. Para volver a ella: descomentar la línea
+    #     siguiente y comentar la de la OPCIÓN B.
+    outside = ~_envelope(s["red"] | s["blue"])
+    # --- OPCIÓN B (relleno: solo lo encerrado por la línea azul) · ACTIVA
+    # outside = ~_enclosed(s["red"] | s["blue"])
+    return _to_grid(s["inflated"] | interior | outside, config)
 
 
 def _runs(v: np.ndarray, min_len: int) -> list[tuple[int, int]]:
