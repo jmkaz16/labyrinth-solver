@@ -1,110 +1,254 @@
 # Robotic Labyrinth — System Architecture & Interface Contract
 
-"PC" refers to the host running `solver/` (a Raspberry Pi or a laptop). "Arduino" refers to the microcontroller running `firmware/`.
+"PC" refers to the host running `solver/` (a laptop or a Raspberry Pi). "Arduino" refers to the Arduino UNO + PCA9685 running `firmware/`.
+
+## Overview
+
+```
+USB camera (1280x720)
+   │  apply_calibration ─ compute_homography (4 red maze corners) ─ warp_board
+   ▼
+rectified canvas 640x661 px
+   ├─ INIT, empty board ─► map_builder: maze grid + return grid ─► door_selector: doors a–d
+   ├─ SELECT ───────────► door_selector (finger pointing) or game.tour ─► A* route (legs)
+   └─ PLAYING / RETURN, 30 Hz:
+        track_ball ─► get_next_target (A* path) ─► compute_tilt (PID) ─► SerialBridge.send_tilt
+                                                                          │ "<pitch,roll>\n" (integer units)
+                                                                          ▼
+                                              Arduino: tiltSmooth on 6 servos, replies "K", 250 ms watchdog
+```
+
+All positions exchanged between PC modules are **pixels `(x, y)` of the rectified canvas**. Every call from `main.py` to another module goes through the small "Interfaces" section of `main.py`, so a signature change only needs to be fixed there.
+
+---
 
 ## Coordinate System, Units & Sign Conventions
 
-All modules reading or writing positions and tilt commands must adhere to these definitions:
-
-- **Board Orientation Reference:** The labyrinth must be mounted on the Stewart platform following the canonical top-down camera view shown below:
+- **Board orientation reference** (canonical top-down camera view):
 
   ![Labyrinth Orientation](imgs/labyrinth.jpeg)
 
-  - **Forward / Front (`-Y` in image / Top edge):** Commanding a **forward** tilt lowers the **top edge** of the labyrinth image (`pitch > 0`), rolling the marble toward `-Y` (up in the image). Conversely, lowering the **bottom edge** (rear) tilts toward `+Y` (`pitch < 0`).
-  - **Left / Right (`-X` / `+X` in image):** Commanding a **left** tilt lowers the **left edge** of the labyrinth image (`roll < 0`), rolling the marble toward `-X`. Commanding a **right** tilt lowers the **right edge** (`roll > 0`), rolling the marble toward `+X`.
+  - The **canvas top is the platform FRONT**: the side of the red maze with the 3 entrances.
+  - **Forward (`-Y`, top edge):** a forward tilt lowers the top edge (`pitch > 0`) and rolls the marble toward `-Y`. Lowering the bottom (rear) edge rolls it toward `+Y` (`pitch < 0`).
+  - **Left / Right (`-X` / `+X`):** lowering the left edge (`roll < 0`) rolls the marble toward `-X`; lowering the right edge (`roll > 0`) rolls it toward `+X`.
 
-- **Image Coordinate System (Post-Homography):**
-  - **Origin `(0, 0)`:** Top-left corner of the rectified canvas.
-  - **`+X` Axis:** Right (`0` to `640 px`).
-  - **`+Y` Axis:** Down (`0` to `661 px`).
-- **Actuation Units (`pitch`, `roll`):**
-  - **Data type:** `float`, expressed in **real board tilt degrees**.
-  - **Allowed range:** `[-max_tilt_deg, +max_tilt_deg]` (defined in `settings.yaml` and `config.h`).
-- **Physical Sign Mapping (Image ↔ Platform):** *(Verify polarity on first hardware power-up)*
-  - **X Axis (`roll`):** Moving the marble toward **`+X` (right)** lowers the right side of the board $\rightarrow$ **`roll > 0`**. (Toward `-X` / left $\rightarrow$ `roll < 0`).
-  - **Y Axis (`pitch`):** Moving the marble toward **`+Y` (down in image / rear)** lowers the bottom side of the board $\rightarrow$ **`pitch < 0`**. (Toward `-Y` / up in image / front $\rightarrow$ `pitch > 0`).
+- **Rectified canvas (post-homography):** origin `(0, 0)` at the top-left corner, `+X` right (`0`–`640 px`), `+Y` down (`0`–`661 px`), scale `2.6915 px/mm`.
+
+- **Doors.** The red maze frame has 4 gaps, the only possible entrances and exits, named in canvas order (top to bottom, left to right):
+
+  | Door | Side | Approx. position (px) |
+  | :--- | :--- | :--- |
+  | `a` | front (top), left | `(130, 83)` |
+  | `b` | front (top), centre | `(345, 83)` |
+  | `c` | front (top), right | `(548, 83)` |
+  | `d` | back (bottom) | `(355, 578)` |
+
+  `config doors.positions_px` holds the nominal positions. At INIT they are snapped to the gaps that `map_builder.find_openings` really finds (within `doors.match_px`). `astar.plan_route` names the same gaps `A`–`D`, case-insensitive.
+
+- **Actuation units.**
+  - The **PC control side** (`pid.compute_tilt`) works in **real board tilt degrees** (`float`), clamped to `[-control.max_tilt_deg, +max_tilt_deg]` (15°).
+  - The **serial frames** carry **integer platform units in `[-90, +90]`**. `SerialBridge` converts them as `units = round(deg × serial.units_per_deg)`, clamped. `units_per_deg` must be measured on the real platform. In the firmware, ±90 units equal `MAX_TILT` (40°) of servo deflection.
+
+- **Physical sign mapping (image ↔ platform):** *(verify the polarity on the hardware)*
+  - Toward `+X` (right) → `roll > 0`; toward `-X` → `roll < 0`.
+  - Toward `+Y` (down / rear) → `pitch < 0`; toward `-Y` (up / front) → `pitch > 0`.
 
 ---
 
-## Physical Layout Setup (Fixed External Camera Rig)
+## Physical Layout (Fixed External Camera Rig)
 
-- **Camera Mounting Rig:** The USB camera is rigidly attached to the **central column of a tripod** (with three lateral legs spread outward outside the camera's field of view), pointing straight down (nadir view) at the center of the labyrinth.
-- **Camera-to-Labyrinth Vertical Distance (Lens Height):** `24 cm` from the camera lens directly down to the flat labyrinth surface.
-- **Static Camera Calibration Constraint:** Because the camera is mounted on a **stationary external tripod** rather than attached to the moving platform:
-  1. Intrinsic lens calibration and perspective homography (`H`) rely on **markerless visual feature extraction** to detect the **4 outer corners of the rectangular board frame** (`[TL, TR, BR, BL]` in clockwise order), without physical fiducial stickers.
-  2. Initial calibration (`0: INIT`) must be captured while the platform is level at `homePosition()` (`0.0°, 0.0°`) against a high-contrast background so the outer rectangular perimeter is cleanly segmented.
-  3. The camera's field of view at `24 cm` must retain sufficient outer margin around the board so all 4 frame corners remain visible and sharp throughout dynamic board tilts (`±15°`).
+- The USB camera is fixed to the central column of a tripod, pointing straight down at the centre of the labyrinth, about **24 cm** above the board. The tripod legs stay out of the field of view.
+- The camera does not move with the platform, so the homography is **recomputed every frame** from features of the board itself. No ArUco or other fiducial markers are used.
+- The field of view must keep the 4 outer corners of the red maze visible at every tilt.
+- `solver/vision/board_guide.py` is an optional tool for placing the board. It draws the target position on the live image and tells how to move or rotate the board. Run it on its own (`python solver/vision/board_guide.py`) or with `main.py --guide`.
 
 ---
 
-## Board Geometry & Vision Parameters
+## Board Geometry & Vision
 
-The board has a **rectangular outer frame of `222.92 mm × 230.87 mm`** (vertical orientation: `222.92 mm` along X, `230.87 mm` along Y), with **`20.00 mm` corridors**, **`5.00 mm` walls**, and a **Ø `16 mm` dark matte marble**. The inner $A^*$ labyrinth uses **red walls** (`wall_inner_red`), and the outer return lane uses **dark blue walls** (`wall_outer_blue`).
+### Board
 
-- **Camera Capture Resolution:** **`1280 × 720 px`** (fixed for intrinsic calibration and runtime).
-- **Metric Scale (Post-Homography):** `2.6915 px/mm` + `20 px` safety margin on all four sides.
-- **Rectified Canvas Size:** **`640 × 661 px`** (`canvas_width = 640`, `canvas_height = 661`).
-- **Homography Destination Points (`board_dst_pts`):**
-  - Obtained by extracting and ordering the **4 outer corners of the rectangular board frame** via feature extraction in clockwise order `[TL, TR, BR, BL]`, mapped onto the rectified canvas with a `20 px` perimeter margin:
-    1. Top-Left (`TL`): `(20, 20)`
-    2. Top-Right (`TR`): `(620, 20)`
-    3. Bottom-Right (`BR`): `(620, 641)`
-    4. Bottom-Left (`BL`): `(20, 641)`
-- **Discrete Occupancy Grid ($A^*$):**
-  - **Cell resolution:** `5 × 5 px` per cell (~11 cells per `20 mm` corridor).
-  - **Matrix dimensions:** **`128 × 132` cells** (`shape = (132, 128)`, indexed as `grid[row_y, col_x]`).
-  - **Cell encoding:** `0` = traversable white floor; `1` = obstacle (red inner walls, dark blue outer walls, and frame exterior).
-  - **Obstacle inflation:** Dilate `1` cells by **`18 px`** (`~4 cells`) to account for the `16 px` marble radius plus clearance.
+- Outer board: **`222.92 mm × 230.87 mm`** (X × Y), `20 mm` corridors, `5 mm` walls (`board.wall_thickness_mm`), walls `20 mm` high (`tracker.wall_height_mm`).
+- **Inner maze (A\*):** red walls (`wall_inner_red`). **Outer return lane:** white or grey floor between the red maze square and the dark blue outer walls (`wall_outer_blue`).
+- **Marble:** **Ø 16 mm, green and glossy** (`hsv_ranges.ball_green`), radius `board.ball_radius_px: 22` on the canvas.
+
+### Homography (`solver/vision/homography.py`)
+
+- **Camera capture:** `1280 × 720 px`. Lens distortion is removed with `camera.camera_matrix` and `camera.dist_coeffs` (from `tools/calibrate_lens.py`).
+- **Plane:** the **top of the red maze walls**. Its 4 points are the **4 outer corners of the red maze rectangle**, found in the image and mapped to `board.red_corner_dst_px` (clockwise from top-left, from the STL):
+
+  | Corner | Canvas px |
+  | :--- | :--- |
+  | TL | `(79.2, 78.5)` |
+  | TR | `(620.0, 78.5)` |
+  | BR | `(620.0, 581.8)` |
+  | BL | `(79.2, 581.8)` |
+
+  `board.aruco_dst_pts` (`(20,20)`–`(620,641)`) is no longer a homography target. It only defines the board outline on the canvas (valid region, optional `aruco_mask`).
+- **Corner search:**
+  1. Red mask: keep the large red blobs (`homography.min_blob_ratio`), plus small red blobs close to them (glare can split a wall).
+  2. Take the convex hull and its 4 extreme corners.
+  3. Refine each corner from the hull edges.
+  4. Apply `homography.corner_rotation` (multiples of 90°) to fix the board orientation.
+- **Tracking:** once found, each corner is searched only in a `homography.search_window_px` window around its last position (status `tracked`). If that fails, a full search is run (`full`). If both fail, the last `H` is kept (`held`).
+- **Parallax:** because the plane is the top of the walls, the marble (whose top is lower) appears shifted toward the camera nadir. `ball_tracker` corrects this when `tracker.parallax_correction` is true.
+
+### Occupancy grids (`solver/vision/map_builder.py`)
+
+Built **once in INIT** from the rectified image of the **empty board**: no marble and no hands. `main.py` averages `game.reference_frames` frames.
+
+- **Cells:** `5 × 5 px` (`grid_cell_px`), shape **`(132, 128)`**, indexed `grid[row_y, col_x]`. `0` = free, `1` = obstacle (already inflated).
+- **Maze grid** (`build_occupancy_grid`): only the red maze square is free. Walls are inflated by `board.wall_inflation_px` (**20 px**), and everything outside the maze square is an obstacle, so A\* never cuts through the return lane.
+- **Return grid** (`build_return_grid`): only the outer lane plus the door gaps of the red frame are free.
+  - The lane floor must be white or grey: saturation of `floor_white`, brightness `≥ board.return_floor_v_min` (80).
+  - Walls are inflated by `board.return_inflation_px` (**15 px**). The lane is only about 35–43 px wide at its narrowest, so 20 px would close it.
+  - The outer limit is the convex envelope of the red and blue walls.
+- **Openings** (`find_openings`): gaps of the red frame at least one marble wide, ordered top to bottom and left to right.
+
+### Marble tracking (`solver/vision/ball_tracker.py`)
+
+Runs at 30 Hz in WAIT_START, PLAYING and RETURN, only inside `valid_mask` (`default_valid_mask(config)` is the board outline).
+
+1. **Mask:** HSV `ball_green`, but the V minimum is lowered to `min(v_min, tracker.shadow_v_min)` (**60**). The marble keeps its hue and saturation in the shadow of a wall or a hand, while its brightness drops a lot.
+2. **Candidates:** the minimum enclosing circle of each contour's convex hull, with these checks:
+   - radius within `±radius_tolerance` of `ball_radius_px`;
+   - `min_hull_fill` and `min_area_ratio` (gloss leaves holes in the green mask).
+3. **Choice:** the candidate closest to the prediction. Jumps larger than `max_jump_px` are rejected. The track is dropped after `max_lost_frames` lost frames.
+4. **Parallax correction**, then an **alpha-beta filter** (`alpha`, `beta`) for position and velocity.
+
+### Door selection by pointing (`solver/vision/door_selector.py`)
+
+Used in SELECT for `--mode select`. The user points at a door with a finger and holds it for `doors.dwell_s`: the first door is the **entrance**, the second the **exit**.
+
+- **Hand mask:** compares the current frame with the empty-board reference.
+  - A pixel is "hand" when its **chromaticity** changes by more than `doors.chroma_threshold` and it is brighter than `doors.min_brightness`.
+  - Soft bluish shadows are rejected (shadows change brightness and lean blue, skin does not). A pixel that got brighter also counts as hand.
+  - Holes are closed with a 21 px kernel, so dark skin over the pale-pink walls stays one blob.
+  - Blobs smaller than `doors.min_hand_area_px` are ignored.
+- **Fingertip:** the point of the hand blob farthest into the board from where the arm enters. It snaps to a door within `doors.snap_px`.
+- **Window:** `run_door_selection` shows the doors, the fingertip and the dwell progress. Key **M** shows the hand mask.
 
 ---
 
 ## UART Communication Protocol (PC ↔ Arduino)
 
-- **Serial Port Settings:** `115200 bps` (`baud_rate`), `8N1`, no hardware flow control (`RTS/CTS = False`).
-- **Control Loop Frequency:** `30 Hz` (`~33 ms` per cycle).
-- **PC $\rightarrow$ Arduino Frames:**
-  - **Tilt command:** `<pitch,roll>\n` (ASCII, 2 decimal places, `<` and `>` delimiters required; e.g., `<4.25,-1.80>\n`).
-  - **Explicit leveling (`INIT` / `END_GAME`):** `<0.00,0.00>\n`.
-- **Arduino $\rightarrow$ PC Frames:**
-  - **Execution ACK:** `K\n` (transmitted immediately after updating servo pulses).
-  - **Optional hardware start trigger:** `BTN_START\n` (if a physical start button is wired to the Arduino).
-- **Synchronization & Safety Rules:**
-  - **Stop-and-Wait Flow Control (PC):** After sending a frame, the PC waits for `K\n` before transmitting the next command, bounded by a non-blocking timeout of `timeout_comm` (`50 ms`).
-  - **Watchdog Failsafe (Arduino):** If no valid `<pitch,roll>\n` frame arrives within `WATCHDOG_TIMEOUT_MS` (`250 ms`), the Arduino enters `FAILSAFE` and ramps smoothly back to `(0.0, 0.0)`.
-  - **Slew-Rate & Angle Limiter (`safety_limiter`):** Clamps target angles to `[-15.0°, +15.0°]` and limits angular change to **`1.5°` per `33 ms` cycle** (`~45°/s`).
+- **Port:** `115200 bps`, `8N1`, no flow control. Opening the port resets the UNO, which takes about 2 s to boot. Frames sent meanwhile are lost and retried.
+- **Control rate:** `30 Hz`.
+- **PC → Arduino, control frame:** `<pitch,roll>\n` with **integer units in `[-90, 90]`** (e.g. `<25,-8>\n`). It is applied with `tiltSmooth` and the watchdog is on. `<0,0>\n` levels the platform.
+- **Arduino → PC:**
+
+  | Reply | Meaning |
+  | :--- | :--- |
+  | `K\n` | Frame or command done |
+  | `E,<reason>\n` | Error (bad format, unknown command) |
+  | `# ...\n` | Information (boot, help, watchdog) |
+
+- **Flow control (PC):** stop-and-wait. The next frame is sent when `K` arrives or after `serial.timeout_comm` (50 ms). The port is opened with `timeout=0`, so nothing blocks the loop.
+- **Watchdog (Arduino):** if no control frame arrives for `WATCHDOG_TIMEOUT_MS` (250 ms), the platform ramps to flat in `WATCHDOG_RAMP_STEPS × WATCHDOG_RAMP_MS` (10 × 20 ms). The ramp is non-blocking.
+- **Manual commands** (Serial Monitor, `tools/stewart_gui.py`): these put the Arduino in MANUAL, with **no watchdog**.
+
+  | Command | Action |
+  | :--- | :--- |
+  | `I<p>,<r>` | `tiltSmooth` |
+  | `M<p>,<r>` | `moveSmooth`: displaces x/y, does not tilt |
+  | `P<x>,<y>` | `movePlatform` (`0..180`) |
+  | `J<n>,<angle>` | Move a single servo |
+  | `X` | Release all servos |
+  | `?` | State and help |
+  | Single letters | Original moves: `H` home, `f`/`b`/`l`/`r` tilt, `F`/`B`/`L`/`R` move, sequences… |
+
+- There is **no start button** on the Arduino. `main.py` still accepts a `BTN_START` line as an alternative to SPACE, in case one is added.
+
+### Firmware state machine (`firmware/src/main.cpp`)
+
+The PC is the master. The Arduino does not know the game state, only how it is being driven:
+
+| State | Entered when | Behaviour |
+| :--- | :--- | :--- |
+| `IDLE` | boot, or `X` | servos limp until a command |
+| `MANUAL` | letter, `I`, `M`, `P` or `J` command | executes it; no watchdog |
+| `STREAMING` | a `<p,r>` frame | `tiltSmooth` and `K`; watchdog on |
+| `LEVELING` | `<0,0>` while the board is tilted | non-blocking ramp to flat, then back to `STREAMING`; any other frame cancels it |
+| `FAILSAFE` | 250 ms without frames in `STREAMING` or `LEVELING` | ramp to flat, `# watchdog ...`, wait; the next frame goes back to `STREAMING` |
 
 ---
 
-## Synchronized State Machine
+## Game State Machine (`solver/main.py`)
 
-| State | Entry Trigger | PC Action | Arduino Action |
+### Game modes (`game.mode`, or `--mode`)
+
+Legs are either **maze** legs (through the red maze, on the maze grid) or **return** legs (along the outer lane, on the return grid).
+
+- **`select`:**
+  - The user points at **2 doors**: the entrance and the exit.
+  - The marble may be anywhere. If it is not at the entrance, a first **approach leg** takes it there. The approach goes along the return lane, or through the maze if the marble is inside it away from the doors.
+  - Then the entrance → exit leg runs through the maze. The game ends at the exit.
+  - `R` starts a new selection; the marble then goes from the old exit to the new entrance first.
+- **`tour`:**
+  - Follows the fixed route `game.tour`, by default `a, d, b, d, c, d, a`.
+  - The legs alternate: `a→d` maze, `d→b` return, `b→d` maze, `d→c` return, `c→d` maze, `d→a` return.
+  - The marble starts at the first door.
+
+### States
+
+| State | Entry | PC action | Arduino |
 | :--- | :--- | :--- | :--- |
-| **`0: INIT`** | Program start (`solver/main.py`). Board **without marble**. | Undistorts lens (`apply_calibration`), detects 4 ArUcos, warps canvas (`640×661`), segments floor/goal, builds `132×128` grid, and displays preview. | Moves servos to `homePosition()` (`0.0°, 0.0°`). |
-| **`1: WAIT_START`** | Map validated and marble placed at start. | Updates homography at `30 Hz`, sends `<0.00,0.00>\n` heartbeats, waits for `SPACE` key (or `BTN_START\n`), and verifies `ball_tracker` detects the marble on a free cell (`0`). | Holds `homePosition()` and replies `K\n`. |
-| **`2: PLAYING`** | Marble detected after start trigger. | `30 Hz` loop: `apply_calibration` $\rightarrow$ `compute_homography` + `warp_board` $\rightarrow$ `track_ball` $\rightarrow$ `get_next_target` ($A^*$) $\rightarrow$ `compute_tilt` (PID) $\rightarrow$ sends `<pitch,roll>\n`. | Parses frame $\rightarrow$ `safety_limiter` $\rightarrow$ `stewart.moveSmooth` $\rightarrow$ replies `K\n`. |
-| **`3: END_GAME`** | Marble centroid inside goal tolerance for `≥ 0.5 s` or `ESC` pressed. | Sends `<0.00,0.00>\n`, displays elapsed time, and waits for `R` (return to `WAIT_START` without rebuilding map) or `Q` (quit). | Ramps smoothly to `homePosition()`. |
+| `INIT` | Program start | Opens serial (or the dry-run bridge) and sends `<0,0>`. Optional `--guide`. Waits for **SPACE** with the **empty board**, averages the reference frames, builds the maze grid, return grid and doors, and saves the board PNG. | `STREAMING` / flat |
+| `SELECT` | After INIT, or `R` in select mode | `select`: finger pointing (or `--doors b,d` for tests). `tour`: `game.tour`. Every leg is planned with A\*. If one has no path, the route is rejected and SELECT starts again. | Level heartbeats |
+| `WAIT_START` | Route accepted | Sends `<0,0>` heartbeats. `tour`: the marble must be within `game.start_tolerance_px` of the first door. `select`: anywhere, with an approach leg if needed. **SPACE** starts. | Flat |
+| `PLAYING` | Maze leg starts | 30 Hz loop: `warp` → `track_ball` → `get_next_target` → `compute_tilt` → `send_tilt`. Replans from the marble when it leaves the path, at most every `game.replan_interval_s`. | `tiltSmooth`, `K` |
+| `RETURN` | Return leg starts | Same loop on the return grid. | `tiltSmooth`, `K` |
+| `END_GAME` | Last leg done, or `ESC` | Sends `<0,0>` and shows the time of each leg. **R**: `select` goes to SELECT, `tour` to WAIT_START. **Q**: quit. | `LEVELING` → flat |
+
+**End of a leg.** The next leg starts (or END_GAME) when the marble:
+- stays within `game.door_radius_px` (35 px) of the goal door for `game.goal_hold_s` (0.3 s), **or**
+- has already crossed the goal door into the zone of the next leg (out of the maze square after a maze leg, into it after a return leg) **and** the goal door is the closest door.
+
+**Each leg is planned from where the marble is**, not from the door, so a marble that overshoots does not have to come back.
+
+**Marble lost:** the platform is levelled until the marble is seen again.
+
+**Keys:**
+
+| Key | Action |
+| :--- | :--- |
+| `SPACE` | Confirm empty board / start |
+| `ESC` | End the game |
+| `N` | Next leg (testing) |
+| `R` | Play again |
+| `Q` | Quit (levels the platform first) |
+
+**CLI:**
+
+```
+python solver/main.py [--mode select|tour] [--dry-run] [--camera ID] [--port COMx] [--doors a,d,...] [--guide]
+```
+
+**Logs:** every run writes `logs/run_<stamp>_<mode>.csv` (time, state, leg, marble, target, tilt, event) and `logs/run_<stamp>_<mode>_board.png`, the empty-board reference. `logs/` is gitignored.
 
 ---
 
-## Configuration & Data Persistence Rules
+## Configuration & Data Persistence
 
-Hardcoded magic numbers are prohibited across all modules. All parameters are centralized in two files:
+No magic numbers in the modules: everything lives in two files.
 
-| File | Write Access | Read Access | Stored Data |
+| File | Written by | Read by | Contents |
 | :--- | :--- | :--- | :--- |
-| `config/settings.yaml` | **Only** offline calibration tools (`calibrate_lens.py` and `colors_tuner.py`) | Loaded once at startup by `main.py` and passed in-memory as `config: dict` to all PC modules | Camera intrinsics & RMS error, ArUco IDs & destination points, 5 HSV thresholds, PID gains, grid parameters, and serial settings |
-| `firmware/include/config.h` | Edited manually prior to flashing | Included by all firmware `.cpp` files | `BAUD_RATE` (`115200`), `MAX_TILT_DEG` (`15.0f`), `MAX_STEP_DEG` (`1.5f`), `WATCHDOG_TIMEOUT_MS` (`250`), and PWM pins |
+| `config/settings.yaml` | `tools/calibrate_lens.py` (camera), `tools/colors_tuner.py` (HSV), otherwise by hand | `load_config()` once at start; passed as `config: dict` | Camera, board geometry, homography, HSV ranges, tracker, planning, PID, serial, doors, game |
+| `firmware/include/config.h` | By hand, before flashing | All firmware files | `BAUD_RATE`, PCA9685 address and frequency, servo channels, pulse limits and offsets, `MAX_TILT` (40), `WATCHDOG_TIMEOUT_MS` (250), watchdog ramp |
 
 ### Canonical `config/settings.yaml`
+
+Values as of this version. Camera matrices are omitted.
 
 ```yaml
 camera:
   id: 1
   width: 1280
   height: 720
-  rms_error: null       # Populated by tools/calibrate_lens.py
-  camera_matrix: []     # Populated by tools/calibrate_lens.py (3x3)
-  dist_coeffs: []       # Populated by tools/calibrate_lens.py (5 coeffs)
+  rms_error: 0.1305
+  camera_matrix: [...]      # tools/calibrate_lens.py (3x3)
+  dist_coeffs: [...]        # tools/calibrate_lens.py
 
 board:
   width_mm: 222.92
@@ -112,20 +256,47 @@ board:
   canvas_width: 640
   canvas_height: 661
   grid_cell_px: 5
-  ball_radius_px: 16
-  wall_inflation_px: 18
-  aruco_ids: [0, 1, 2, 3]          # Clockwise order: [TL, TR, BR, BL]
-  aruco_dst_pts: [[20, 20], [620, 20], [620, 641], [20, 641]]
+  ball_radius_px: 22
+  wall_inflation_px: 20      # maze grid
+  return_inflation_px: 15    # return grid (narrow lane)
+  return_floor_v_min: 80     # return lane floor: white or grey, at least this bright
+  wall_thickness_mm: 5.0
+  aruco_mask: false
+  aruco_ids: [0, 1, 2, 3]    # legacy, unused
+  aruco_dst_pts: [[20, 20], [620, 20], [620, 641], [20, 641]]   # board outline on the canvas
+  red_corner_dst_px: [[79.2, 78.5], [620.0, 78.5], [620.0, 581.8], [79.2, 581.8]]  # H targets
 
-hsv_ranges:
-  floor_white:     {h_min: 0,   s_min: 0,   v_min: 180, h_max: 179, s_max: 60,  v_max: 255}
-  goal_green:      {h_min: 40,  s_min: 70,  v_min: 70,  h_max: 85,  s_max: 255, v_max: 255}
-  ball_dark:       {h_min: 0,   s_min: 0,   v_min: 0,   h_max: 179, s_max: 255, v_max: 75}
-  wall_inner_red:  {h_min: 170, s_min: 100, v_min: 80,  h_max: 10,  s_max: 255, v_max: 255}
-  wall_outer_blue: {h_min: 100, s_min: 100, v_min: 40,  h_max: 130, s_max: 255, v_max: 180}
+homography:
+  search_window_px: 40
+  min_blob_ratio: 0.05
+  corner_rotation: 0         # 0..3, quarter turns
+  guide_px_per_mm: 2.5       # board_guide target on the camera image
+  guide_center_px: [640, 360]
+  guide_tolerance_px: 20
+
+hsv_ranges:                  # tools/colors_tuner.py
+  floor_white:     {h_min: 0,   s_min: 0,  v_min: 180, h_max: 179, s_max: 60,  v_max: 255}
+  goal_green:      {h_min: 40,  s_min: 70, v_min: 70,  h_max: 85,  s_max: 255, v_max: 255}
+  ball_dark:       {h_min: 0,   s_min: 0,  v_min: 0,   h_max: 179, s_max: 255, v_max: 75}   # legacy, unused
+  wall_inner_red:  {h_min: 170, s_min: 65, v_min: 80,  h_max: 10,  s_max: 255, v_max: 255}
+  wall_outer_blue: {h_min: 100, s_min: 50, v_min: 40,  h_max: 130, s_max: 255, v_max: 180}
+  ball_green:      {h_min: 66,  s_min: 66, v_min: 168, h_max: 85,  s_max: 255, v_max: 255}
+
+tracker:
+  radius_tolerance: 0.25
+  min_hull_fill: 0.55
+  min_area_ratio: 0.15
+  max_jump_px: 120
+  max_lost_frames: 10
+  alpha: 0.7
+  beta: 0.25
+  parallax_correction: true
+  wall_height_mm: 20.0
+  ball_diameter_mm: 16.0
+  shadow_v_min: 60           # ball_green v_min is lowered to this (shadows)
 
 planning:
-  waypoints_px: []    # Optional list of [[x1, y1], [x2, y2]]
+  waypoints_px: []
   replan_threshold_px: 25.0
   lookahead_px: 35.0
   goal_tolerance_px: 15.0
@@ -133,204 +304,216 @@ planning:
 control:
   loop_hz: 30
   max_tilt_deg: 15.0
-  pid_x: {kp: 0.08, ki: 0.005, kd: 0.04} # Outputs Roll
-  pid_y: {kp: 0.08, ki: 0.005, kd: 0.04} # Outputs Pitch
+  pid_x: {kp: 0.08, ki: 0.005, kd: 0.04}   # outputs roll
+  pid_y: {kp: 0.08, ki: 0.005, kd: 0.04}   # outputs pitch
 
 serial:
-  port: "/dev/ttyACM0"  # e.g. "COM3" on Windows
+  port: COM3                 # /dev/ttyACM0 on Linux
   baud_rate: 115200
-  timeout_comm: 50
+  timeout_comm: 50           # ms
+  units_per_deg: 10.0        # firmware units per board degree (measure on the platform)
 
+doors:
+  positions_px: [[130, 83], [345, 83], [548, 83], [355, 578]]   # a, b, c, d
+  match_px: 30               # snap to a gap found by find_openings
+  snap_px: 45                # fingertip -> door
+  dwell_s: 1.0
+  chroma_threshold: 0.035
+  min_brightness: 50.0
+  min_hand_area_px: 1500
+  entry_max_px: 40
+  reference_frames: 10
+
+game:
+  mode: select               # select | tour
+  tour: [a, d, b, d, c, d, a]
+  start_tolerance_px: 40.0
+  door_radius_px: 35.0
+  goal_hold_s: 0.3
+  replan_interval_s: 0.3
+  reference_frames: 10
+  log_dir: logs
 ```
 
 ---
 
 ## Module Interfaces & Function Signatures
 
-### Solver (`solver/`)
-
-#### Shared Utilities (`solver/utils.py`)
-
-*Cross-cutting helpers imported by `main.py`, `vision/`, and `tools/`. Must not contain domain-specific logic.*
+### Shared utilities (`solver/utils.py`)
 
 ```python
-def load_config(settings_path: Path = DEFAULT_SETTINGS_PATH) -> dict:
-    """Loads settings.yaml safely regardless of the current working directory."""
-
-def save_config_section(section: str, updates: dict, settings_path: Path = DEFAULT_SETTINGS_PATH) -> None:
-    """Updates a specific top-level section in settings.yaml without overwriting other keys."""
-
+def load_config(settings_path: Path = DEFAULT_SETTINGS_PATH) -> dict: ...
+def save_config_section(section: str, updates: dict, settings_path: Path = DEFAULT_SETTINGS_PATH) -> None: ...
 def open_camera(config: dict, camera_id_override: int | None = None) -> cv2.VideoCapture:
-    """Opens the USB camera at 1280x720 with MJPG codec and autofocus=0 (V4L2 on Linux, DirectShow on Windows)."""
-
+    """1280x720, MJPG, autofocus off (V4L2 on Linux, DirectShow on Windows)."""
 def build_hsv_mask(hsv_img: np.ndarray, hsv_range: dict) -> np.ndarray:
-    """Returns a binary uint8 mask supporting Hue ranges that wrap around 0/179."""
-
+    """Binary mask; supports hue ranges that wrap around 0/179."""
 ```
 
-#### Offline Calibration Tools (`tools/`)
-
-*Run prior to gameplay; persist calibrated values directly to `settings.yaml`.*
-
-* **`tools/calibrate_lens.py`** — Computes intrinsic matrix and distortion coefficients at `1280×720` from a `9×6` inner-corner checkerboard and saves `camera.camera_matrix`, `camera.dist_coeffs`, and `camera.rms_error`.
+### Homography (`solver/vision/homography.py`)
 
 ```python
-def calibrate_camera(
-    camera_id: int,
-    pattern_size: tuple[int, int] = (9, 6),
-    square_size_mm: float = 25.0
-) -> tuple[np.ndarray, np.ndarray]:
-    """Returns (camera_matrix, dist_coeffs) and persists them to settings.yaml."""
-
+def apply_calibration(frame: np.ndarray, config: dict) -> np.ndarray:      # undistorted 1280x720 BGR
+def compute_homography(frame: np.ndarray, config: dict) -> np.ndarray:     # 3x3 H, image -> canvas
+def warp_board(frame: np.ndarray, H: np.ndarray, config: dict | None = None) -> np.ndarray:  # (661, 640, 3)
+def reset_homography() -> None:                     # forget the tracked corners
+def get_last_corners() -> np.ndarray | None:        # last 4 image corners (TL, TR, BR, BL)
+def get_status() -> str:                            # 'tracked' | 'full' | 'held'
 ```
 
-* **`tools/colors_tuner.py`** — Interactive ROI selector and live mask previewer on the warped canvas; writes all 5 entries in `hsv_ranges` to `settings.yaml`.
+### Board placement guide (`solver/vision/board_guide.py`)
 
 ```python
-def save_hsv_ranges(settings_path: str, hsv_ranges: dict) -> None:
-    """Writes calibrated HSV dictionaries into settings.yaml."""
-
+def target_layout(config: dict, frame_size=(1280, 720)) -> dict:
+def check_placement(frame: np.ndarray, config: dict, with_orientation: bool = True) -> dict:
+    """Corners, errors, orientation (side with 3 doors at the canvas top) and hints."""
+def run_board_guide(cap, config: dict, still=None, window="board guide") -> bool:  # True on ENTER
 ```
 
-#### Static Vision & Homography (`solver/vision/`)
-
-* **`vision/calibration.py`** — Removes radial lens distortion (`1280×720`), detects the 4 outer rectangular corner ArUco markers (`[0, 1, 2, 3]`) at `30 Hz`, and warps the frame into the `640 × 661 px` top-down canvas. Caches `_LAST_H` in memory as fallback.
+### Maps (`solver/vision/map_builder.py`)
 
 ```python
-def apply_calibration(frame: np.ndarray, config: dict) -> np.ndarray:
-    """Returns undistorted 1280x720 BGR frame using camera_matrix and dist_coeffs from config."""
-
-def compute_homography(frame: np.ndarray, config: dict) -> np.ndarray:
-    """Detects the 4 ArUco markers [0, 1, 2, 3] and returns 3x3 float64 perspective matrix H."""
-
-def warp_board(frame: np.ndarray, H: np.ndarray, config: dict | None = None) -> np.ndarray:
-    """Returns rectified top-down BGR image of shape (661, 640, 3) uint8."""
-
+def build_occupancy_grid(warped_frame, config) -> tuple[np.ndarray, tuple[int, int] | None]:
+    """(grid (132, 128) with only the maze square free, goal_px of the green mark or None)."""
+def build_return_grid(warped_frame, config) -> np.ndarray:
+    """(132, 128) grid with only the outer lane and the door gaps free."""
+def find_openings(warped_frame, config) -> list[tuple[int, int]]:
+    """Gaps of the red frame, top to bottom then left to right."""
 ```
 
-* **`vision/map_builder.py`** — Runs **once during `STATE 0: INIT`** on an empty board (no marble). Segments walkable white floor (`0`) vs. red inner walls, dark blue outer walls, and masked ArUco corners (`1`), locates the green goal centroid, and dilates obstacles by `wall_inflation_px` (`18 px`).
+### Door selection (`solver/vision/door_selector.py`)
 
 ```python
-def build_occupancy_grid(
-    warped_frame: np.ndarray,
-    config: dict
-) -> tuple[np.ndarray, tuple[int, int]]:
-    """
-    Returns:
-        grid: 2D uint8 array of shape (132, 128) indexed as grid[row_y, col_x]
-              (0 = free floor, 1 = pre-dilated obstacle).
-        goal_px: Goal center (xg, yg) in integer pixels.
-    """
-
+DOOR_LABELS = ("a", "b", "c", "d")
+def door_positions(warped_empty, config) -> list[tuple[int, int]]:   # always 4, in a..d order
+def hand_mask(warped, reference, config) -> np.ndarray:              # bool
+def find_fingertip(mask, config) -> tuple[float, float] | None:
+class DoorSelection:          # entrance_px, exit_px, new_entrance_px, maze_leg, return_leg
+class DoorSelector:           # DoorSelector(reference, config, n=2); .update(warped, t) -> dict; .done; .chosen_labels
+def run_door_selection(cap, config, n=2, window="door selection", ...) -> DoorSelection | None
 ```
 
-#### Dynamic Ball Tracking (`solver/vision/ball_tracker.py`)
-
-*Runs at `30 Hz` during `WAIT_START` and `PLAYING`. Searches exclusively inside `valid_mask` (excluding dark blue outer walls and ArUco markers) using HSV + area/circularity filtering.*
+### Marble tracking (`solver/vision/ball_tracker.py`)
 
 ```python
-def track_ball(
-    warped_frame: np.ndarray,
-    valid_mask: np.ndarray,
-    config: dict
-) -> tuple[bool, tuple[float, float], tuple[float, float]]:
-    """
-    Returns:
-        found: True if a valid circular marble contour is detected.
-        pos_px: Sub-pixel centroid (xc, yc) in pixels ((0.0, 0.0) if not found).
-        vel_px_s: Filtered velocity (vx, vy) in px/s ((0.0, 0.0) if not found).
-    """
-
+def track_ball(warped_frame, valid_mask: np.ndarray | None, config: dict, t: float | None = None
+               ) -> tuple[bool, tuple[float, float], tuple[float, float]]:
+    """(found, (xc, yc) px, (vx, vy) px/s); t = frame time (default time.monotonic())."""
+def default_valid_mask(config: dict) -> np.ndarray:   # board outline region
+def reset_tracker() -> None:                          # new game
+def get_debug() -> dict:                              # last mask, candidates, raw position
 ```
 
-#### Path Planning (`solver/planning/astar.py`)
+### Path planning (`solver/planning/astar.py`)
 
-*Computes an 8-connected $A^*$ path (no corner-cutting) through ordered `waypoints_px` to `goal_px`, includes BFS nearest-free-cell recovery if inertia pushes the marble into an inflated cell, and flags replanning when deviation exceeds `replan_threshold_px`.*
+8-connected A\* with an octile heuristic and no diagonal corner-cutting. If the marble, a waypoint or the goal falls in an inflated cell, a BFS moves it to the nearest free cell.
 
 ```python
-def plan_path(
-    grid: np.ndarray,
-    start_px: tuple[float, float],
-    goal_px: tuple[int, int],
-    waypoints_px: list[tuple[int, int]] | None = None
-) -> list[tuple[int, int]]:
-    """Returns ordered list of cell-center waypoints [(x0, y0), ...] in pixels, or [] if no path exists."""
-
-def get_next_target(
-    path_px: list[tuple[int, int]],
-    current_pos_px: tuple[float, float],
-    lookahead_px: float = 35.0,
-    replan_threshold_px: float = 25.0
-) -> tuple[tuple[int, int], bool]:
-    """Returns (target_px, needs_replan) where needs_replan is True if deviation > replan_threshold_px."""
-
+def plan_path(grid, start_px, goal_px, waypoints_px=None) -> list[tuple[int, int]]:   # [] if no path
+def opening_letters(openings) -> dict[str, tuple[int, int]]:                        # {"A": (x, y), ...}
+def plan_route(grid, openings, start_letter: str, end_letter: str, waypoints_px=None) -> list[tuple[int, int]]:
+    """Gap to gap ("A".."D", any case). [] if no path; ValueError if a letter is unknown or both are equal."""
+def get_next_target(path_px, current_pos_px, lookahead_px=35.0, replan_threshold_px=25.0
+                    ) -> tuple[tuple[int, int], bool]:   # (target_px, needs_replan)
 ```
 
-#### Tilt PID Controller (`solver/control/pid.py`)
+`main.py` calls `plan_route` with the 4 doors of `door_selector.door_positions`, in order a–d, so the letters A–D are the doors a–d. Replanning from the marble uses `plan_path`.
 
-*Runs two decoupled PID loops (`X -> roll`, `Y -> pitch`) obeying the physical sign conventions (`+X -> roll > 0`, `+Y -> pitch < 0`) and clamping outputs to `[-max_tilt_deg, +max_tilt_deg]`.*
+### PID (`solver/control/pid.py`)
+
+Two decoupled loops: `X → roll` and `Y → pitch`. The D term uses the measured marble velocity.
 
 ```python
-def compute_tilt(
-    current_pos_px: tuple[float, float],
-    current_vel_px_s: tuple[float, float],
-    target_px: tuple[int, int],
-    dt: float,
-    config: dict
-) -> tuple[float, float]:
-    """Returns (pitch, roll) in real tilt degrees (float) clamped within [-15.0, +15.0]."""
-
+def compute_tilt(current_pos_px, current_vel_px_s, target_px, dt: float, config: dict) -> tuple[float, float]:
+    """(pitch, roll) in board degrees, clamped to ±control.max_tilt_deg."""
 def reset_pid() -> None:
-    """Resets integral accumulators and derivative memory to 0.0 on game start/reset."""
-
 ```
 
-#### Non-Blocking UART Bridge (`solver/comms/serial_bridge.py`)
-
-*Manages asynchronous serial I/O (`timeout=0`), parses incoming `K\n` ACKs or `BTN_START\n` triggers, and transmits `<pitch,roll>\n` using stop-and-wait flow control bounded by `timeout_comm` (`50 ms`).*
+### Serial bridge (`solver/comms/serial_bridge.py`)
 
 ```python
 class SerialBridge:
-    def __init__(self, port: str, baud_rate: int = 115200, timeout_comm: float = 50.0) -> None: ...
-
-    def poll_rx(self) -> list[str]:
-        """Reads available bytes without blocking; updates ACK state and returns complete lines."""
-
-    def send_tilt(self, pitch: float, roll: float) -> bool:
-        """Formats '<pitch,roll>\\n' (2 decimals) and sends if ACK received or timeout_comm elapsed."""
-
-    def close(self) -> None:
-        """Safely closes the serial port."""
-
+    def __init__(self, port: str, baud_rate: int = 115200, timeout_comm: float = 50.0,
+                 *, units_per_deg: float) -> None: ...
+    def poll_rx(self) -> list[str]:                     # non-blocking; updates the ACK state
+    def deg_to_units(self, deg: float) -> int:          # round(deg * units_per_deg), clamped to ±90
+    def send_tilt(self, pitch: float, roll: float) -> bool:   # "<p,r>\n" if ACK received or timeout elapsed
+    def close(self) -> None: ...
 ```
 
-#### Orchestration (`solver/main.py`)
+### Orchestration (`solver/main.py`)
 
-* **`main.py`:** Executes the synchronized state machine at `30 Hz` and renders the live telemetry HUD (rectified board, $A^*$ path, marble centroid, lookahead target, and commanded angles).
+- **Interfaces:** `build_maps`, `maze_box`, `plan_leg` (raises `RouteError` when there is no route), `plan`, `next_target`, `tilt`, `track`, `new_game_reset`.
+- **Route:** `Leg` (start, goal, kind maze/return, path), `build_route(labels, maps)`, `approach_leg(pos, goal, maps, config)`.
+- **Game:** `Game(config, mode, bridge, maps, log)` with `step(canvas, t, key, rx)`, a pure state machine that is fully unit-tested, and `draw(canvas)` for the HUD (path, target, marble, goal-door circle, state and tilt).
+- **Live side:** `Camera`, `run_guide`, `wait_empty_board`, `select_route`, `run`. `DryRunBridge` replaces the serial port in `--dry-run` mode.
+
+### Offline tools (`tools/`)
+
+- **`calibrate_lens.py`:** computes the intrinsics from a 9×6 checkerboard at 1280×720 and saves `camera.camera_matrix`, `dist_coeffs` and `rms_error`.
+- **`colors_tuner.py`:** pick ROIs on the warped canvas and preview the masks. It saves `hsv_ranges` with **G**.
+
+  | Key | Range |
+  | :--- | :--- |
+  | `F` | floor |
+  | `B` | green marble (`ball_green`) |
+  | `M` | dark marble (legacy) |
+  | `O` | goal |
+  | `R` | red walls |
+  | `U` | blue walls |
+  | `Q` / `ESC` | quit |
+
+- **`stewart_gui.py`:** manual control GUI for every firmware command (buttons, sliders, keyboard). It uses the MANUAL state, so there is no watchdog. Options: `--port`, `--connect`, `--dry-run`.
 
 ---
 
-### Embedded Firmware (`firmware/`)
+## Embedded Firmware (`firmware/`)
 
-* **`firmware/include/uart_link.h` / `firmware/src/uart_link.cpp`** — Non-blocking byte-by-byte state machine parser for `<pitch,roll>\n` and `K\n` ACK emitter.
+| File | Contents |
+| :--- | :--- |
+| `include/config.h` | Hardware settings (see above) |
+| `include/serial.h`, `src/serial.cpp` | Non-blocking line reader (48-char buffer) and replies |
+| `include/stewart.h`, `src/stewart.cpp` | `PcaServo` (servo on a PCA9685 channel) and `Stewart` (moves) |
+| `include/imu.h`, `src/imu.cpp` | Placeholder, empty for now |
+| `src/main.cpp` | Command parsing, state machine, watchdog and leveling ramp |
 
 ```cpp
+// serial.h
 void serialInit(long baudRate);
-bool serialReadTilt(float &pitch, float &roll); // Returns true only on the exact cycle '<pitch,roll>\n' completes
-void serialSendAck();                           // Transmits "K\n"
+bool serialReadLine(char *&line);                                  // true when a full line is ready
+uint8_t serialParseNumbers(const char *s, int *out, uint8_t maxN); // comma-separated numbers
+void serialSendAck();                                              // "K\n"
+void serialSendError(const __FlashStringHelper *msg);              // "E,<msg>\n"
 
-```
-
-* **`firmware/include/stewart.h` / `firmware/src/stewart.cpp`** — Linearly mixes real `(pitch, roll)` degrees into 6 microsecond servo pulses (`writeMicroseconds`).
-
-```cpp
+// stewart.h
 class Stewart {
   public:
-    void init(int p1, int p2, int p3, int p4, int p5, int p6);
-    void moveSmooth(float pitch, float roll); // pitch < 0 tilts board forward (+Y in image)
-    void homePosition();                      // Sets all 6 servos to 1500 us (0.0°, 0.0°)
+    void init(int maxTilt = MAX_TILT);
+    void tiltSmooth(int pitch, int roll);   // tilts the board (-90..90); used by <p,r> and I
+    void moveSmooth(int pitch, int roll);   // displaces x/y (-90..90); used by M
+    void movePlatform(int x, int y);        // 0..180
+    void writeServo(int n, int angle);      // single servo 1-6
+    void off();                             // all servos limp
+    int  readServo(int n);
+    void HomePosition(); void UpPosition(); void DownPosition();
+    // + original moves: Tilt*, Move*, Turn*, Rotate*, Quadrant*, sequences
 };
-
 ```
 
-* **`firmware/src/main.cpp`** — Orchestrates the real-time loop: initializes `Stewart` at `homePosition()`, reads `serialReadTilt()`, filters commands through `safetyLimiterUpdate()`, actuates `moveSmooth()`, replies `serialSendAck()`, and enforces the **`250 ms` failsafe watchdog** (ramping smoothly back to `(0.0, 0.0)` if PC frames stop arriving).
+---
+
+## Tests (`tests/`)
+
+Run from the repository root with `python -m unittest discover -s tests` (154 tests). The real-capture tests read images from `experiments/` and are skipped if the image is missing.
+
+| File | Covers |
+| :--- | :--- |
+| `test_homography.py` | Red-corner detection, tracking, warp |
+| `test_board_guide.py` | Placement and orientation checks |
+| `test_map_builder.py`, `test_return_path.py` | Maze and return grids, openings, real captures |
+| `test_ball_tracker.py` | Detection, filter, parallax, shadows |
+| `test_door_selector.py` | Hand mask (shadows, skin tones), fingertip, dwell selection |
+| `test_astar.py` | Paths, `plan_route` |
+| `test_pid.py` | Signs, clamping, reset |
+| `test_serial_bridge.py`, `test_serial_link.py`, `test_units_per_deg.py` | Frames, ACK/timeout, unit conversion |
+| `test_main.py` | Routes, start, legs, full tour, select approach legs, lost marble, keys, HUD |
