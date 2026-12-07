@@ -50,6 +50,7 @@ def _px_per_mm(config: dict) -> float:
 
 def _board_region_mask(config: dict) -> np.ndarray:
     """True dentro del marco exterior (rectángulo de aruco_dst_pts) y fuera de los ArUco.
+    Con board.aruco_mask: false (tablero sin marcadores) no se tapan las esquinas.
     En cada esquina se enmascara un cuadrado centrado de lado 2 x ArUco, que cubre el marcador
     tanto si el punto de destino es su centro como si es su esquina exterior."""
     b = config["board"]
@@ -59,6 +60,8 @@ def _board_region_mask(config: dict) -> np.ndarray:
     x_max, y_max = pts.max(axis=0)
     region = np.zeros((H, W), dtype=bool)
     region[int(round(y_min)):int(round(y_max)) + 1, int(round(x_min)):int(round(x_max)) + 1] = True
+    if not b.get("aruco_mask", True):          # tablero sin ArUco: no se tapan las esquinas
+        return region
     half = int(np.ceil(ARUCO_SIZE_MM * _px_per_mm(config)))
     for x, y in pts:
         xi, yi = int(round(x)), int(round(y))
