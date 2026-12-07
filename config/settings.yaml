@@ -26,7 +26,8 @@ board:
   canvas_height: 661
   grid_cell_px: 5
   ball_radius_px: 22
-  wall_inflation_px: 22
+  wall_inflation_px: 20
+  return_inflation_px: 18
   wall_thickness_mm: 5.0
   aruco_mask: false
   aruco_ids:
@@ -85,14 +86,14 @@ hsv_ranges:
     v_max: 75
   wall_inner_red:
     h_min: 170
-    s_min: 100
+    s_min: 65
     v_min: 80
     h_max: 10
     s_max: 255
     v_max: 255
   wall_outer_blue:
     h_min: 100
-    s_min: 100
+    s_min: 50
     v_min: 40
     h_max: 130
     s_max: 255
