@@ -21,7 +21,7 @@ All modules reading or writing positions and tilt commands must adhere to these 
 
 ## 2. Board Geometry & Vision Parameters
 
-The board has a **rectangular outer frame of `222.92 mm × 230.87 mm`** (vertical orientation: `222.92 mm` along X, `230.87 mm` along Y), with **`20.00 mm` corridors**, **`5.00 mm` walls**, and a **Ø `12 mm` dark matte marble**. The inner $A^*$ labyrinth uses **red walls** (`wall_inner_red`), and the outer return lane uses **dark blue walls** (`wall_outer_blue`).
+The board has a **rectangular outer frame of `222.92 mm × 230.87 mm`** (vertical orientation: `222.92 mm` along X, `230.87 mm` along Y), with **`20.00 mm` corridors**, **`5.00 mm` walls**, and a **Ø `16 mm` dark matte marble**. The inner $A^*$ labyrinth uses **red walls** (`wall_inner_red`), and the outer return lane uses **dark blue walls** (`wall_outer_blue`).
 
 - **Camera Capture Resolution:** **`1280 × 720 px`** (fixed for intrinsic calibration and runtime).
 - **Metric Scale (Post-Homography):** `2.6915 px/mm` + `20 px` safety margin on all four sides.
