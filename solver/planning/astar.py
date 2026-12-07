@@ -2,6 +2,7 @@
 planning/astar.py  ·  Planificación de trayectoria A* (SPEC §6)
 
     plan_path(grid, start_px, goal_px, waypoints_px=None)                    -> list[(x, y)]
+    plan_route(grid, openings, start_letter, end_letter)                     -> list[(x, y)]
     get_next_target(path_px, current_pos_px, lookahead_px, replan_threshold_px) -> ((xt, yt), needs_replan)
 
 - grid: uint8 (132, 128) de map_builder, grid[fila_y, col_x], 0 = libre, 1 = obstáculo ya dilatado.
@@ -164,6 +165,39 @@ def plan_path(
             return []
         full.extend(seg if not full else seg[1:])  # sin repetir el punto de unión
     return [cell_to_px(rc) for rc in full]
+
+
+# ---------------------------------------------------------------------------------------------
+# Rutas entre huecos por LETRA (las letras las envía el módulo de la mano)
+# ---------------------------------------------------------------------------------------------
+def opening_letters(openings: list[tuple[int, int]]) -> dict[str, tuple[int, int]]:
+    """{'A': (x, y), 'B': ...}: letra de cada hueco en el orden de map_builder.find_openings
+    (de arriba a abajo y, a igual altura, de izquierda a derecha)."""
+    return {chr(ord("A") + i): (int(p[0]), int(p[1])) for i, p in enumerate(openings)}
+
+
+def plan_route(
+    grid: np.ndarray,
+    openings: list[tuple[int, int]],
+    start_letter: str,
+    end_letter: str,
+    waypoints_px: list[tuple[int, int]] | None = None
+) -> list[tuple[int, int]]:
+    """Ruta en px desde el hueco start_letter hasta el hueco end_letter (p. ej. "A" -> "D").
+
+    grid:     map_builder.build_occupancy_grid -> ruta por el LABERINTO
+              map_builder.build_return_grid    -> ruta por el camino de RETORNO
+    openings: map_builder.find_openings (los huecos que nombran las letras)
+    Devuelve [] si no hay camino; ValueError si una letra no existe o son iguales.
+    """
+    letters = opening_letters(openings)
+    start, end = str(start_letter).strip().upper(), str(end_letter).strip().upper()
+    for name in (start, end):
+        if name not in letters:
+            raise ValueError(f"astar: el hueco '{name}' no existe. Huecos: {', '.join(letters) or 'ninguno'}")
+    if start == end:
+        raise ValueError(f"astar: inicio y fin son el mismo hueco ('{start}')")
+    return plan_path(grid, letters[start], letters[end], waypoints_px)
 
 
 # Estado interno del seguidor: índice de avance sobre la ruta actual. Evita que el punto más
