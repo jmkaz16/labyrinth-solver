@@ -60,7 +60,8 @@
 //  "?" prints the state and the servo angles without changing the state.
 // =============================================================================
 #include <Wire.h>
-#include "settings.h"
+
+#include "config.h"
 #include "serial.h"
 #include "stewart.h"
 
@@ -69,7 +70,7 @@ Stewart platform;
 enum State : uint8_t { STATE_IDLE, STATE_MANUAL, STATE_STREAMING, STATE_LEVELING, STATE_FAILSAFE };
 State state = STATE_IDLE;
 
-int curPitch = 0, curRoll = 0;    // last tilt applied in frame mode (units)
+int curPitch = 0, curRoll = 0;  // last tilt applied in frame mode (units)
 unsigned long lastFrameMs = 0;
 
 // Smooth ramp to flat (used by LEVELING and FAILSAFE)
@@ -77,195 +78,277 @@ int rampFromPitch = 0, rampFromRoll = 0;
 uint8_t rampStep = 0;
 unsigned long rampLastMs = 0;
 
-const __FlashStringHelper *stateName(State s) {
-  switch (s) {
-    case STATE_IDLE:      return F("IDLE");
-    case STATE_MANUAL:    return F("MANUAL");
-    case STATE_STREAMING: return F("STREAMING");
-    case STATE_LEVELING:  return F("LEVELING");
-    case STATE_FAILSAFE:  return F("FAILSAFE");
-  }
-  return F("?");
+const __FlashStringHelper* stateName(State s) {
+    switch (s) {
+        case STATE_IDLE:
+            return F("IDLE");
+        case STATE_MANUAL:
+            return F("MANUAL");
+        case STATE_STREAMING:
+            return F("STREAMING");
+        case STATE_LEVELING:
+            return F("LEVELING");
+        case STATE_FAILSAFE:
+            return F("FAILSAFE");
+    }
+    return F("?");
 }
 
 void applyTilt(int pitch, int roll) {
-  curPitch = pitch;
-  curRoll = roll;
-  platform.tiltSmooth(pitch, roll);
+    curPitch = pitch;
+    curRoll = roll;
+    platform.tiltSmooth(pitch, roll);
 }
 
 // Applies one ramp step: from rampFrom (step 0) to flat (step WATCHDOG_RAMP_STEPS).
 void rampApplyStep() {
-  const int left = WATCHDOG_RAMP_STEPS - rampStep;
-  applyTilt((long)rampFromPitch * left / WATCHDOG_RAMP_STEPS,
-            (long)rampFromRoll  * left / WATCHDOG_RAMP_STEPS);
+    const int left = WATCHDOG_RAMP_STEPS - rampStep;
+    applyTilt((long)rampFromPitch * left / WATCHDOG_RAMP_STEPS, (long)rampFromRoll * left / WATCHDOG_RAMP_STEPS);
 }
 
 void startRamp(State target) {
-  state = target;
-  rampFromPitch = curPitch;
-  rampFromRoll = curRoll;
-  rampStep = 1;
-  rampLastMs = millis();
-  rampApplyStep();
+    state = target;
+    rampFromPitch = curPitch;
+    rampFromRoll = curRoll;
+    rampStep = 1;
+    rampLastMs = millis();
+    rampApplyStep();
 }
 
 void updateRamp() {
-  if (state != STATE_LEVELING && state != STATE_FAILSAFE) return;
-  if (rampStep > WATCHDOG_RAMP_STEPS) return;              // already flat
-  if (millis() - rampLastMs < WATCHDOG_RAMP_MS) return;
-  rampLastMs = millis();
-  rampStep++;
-  if (rampStep <= WATCHDOG_RAMP_STEPS) rampApplyStep();
-  if (rampStep < WATCHDOG_RAMP_STEPS) return;
-  rampStep = WATCHDOG_RAMP_STEPS + 1;                      // ramp finished
-  if (state == STATE_LEVELING) {
-    state = STATE_STREAMING;                               // flat, still under watchdog
-  } else {
-    Serial.println(F("# watchdog: no frames, platform back to flat"));
-  }
+    if (state != STATE_LEVELING && state != STATE_FAILSAFE) return;
+    if (rampStep > WATCHDOG_RAMP_STEPS) return;  // already flat
+    if (millis() - rampLastMs < WATCHDOG_RAMP_MS) return;
+    rampLastMs = millis();
+    rampStep++;
+    if (rampStep <= WATCHDOG_RAMP_STEPS) rampApplyStep();
+    if (rampStep < WATCHDOG_RAMP_STEPS) return;
+    rampStep = WATCHDOG_RAMP_STEPS + 1;  // ramp finished
+    if (state == STATE_LEVELING) {
+        state = STATE_STREAMING;  // flat, still under watchdog
+    } else {
+        Serial.println(F("# watchdog: no frames, platform back to flat"));
+    }
 }
 
 void checkWatchdog() {
 #if WATCHDOG_TIMEOUT_MS > 0
-  if (state != STATE_STREAMING && state != STATE_LEVELING) return;
-  if (millis() - lastFrameMs < WATCHDOG_TIMEOUT_MS) return;
-  startRamp(STATE_FAILSAFE);
+    if (state != STATE_STREAMING && state != STATE_LEVELING) return;
+    if (millis() - lastFrameMs < WATCHDOG_TIMEOUT_MS) return;
+    startRamp(STATE_FAILSAFE);
 #endif
 }
 
 void handleFrame(int pitch, int roll) {
-  pitch = constrain(pitch, -90, 90);
-  roll = constrain(roll, -90, 90);
-  lastFrameMs = millis();
-  const bool tilted = (curPitch != 0 || curRoll != 0);
-  if (pitch == 0 && roll == 0 && tilted) {
-    if (state != STATE_LEVELING) startRamp(STATE_LEVELING);  // keep a ramp already running
-  } else {
-    applyTilt(pitch, roll);
-    state = STATE_STREAMING;
-  }
-  serialSendAck();
+    pitch = constrain(pitch, -90, 90);
+    roll = constrain(roll, -90, 90);
+    lastFrameMs = millis();
+    const bool tilted = (curPitch != 0 || curRoll != 0);
+    if (pitch == 0 && roll == 0 && tilted) {
+        if (state != STATE_LEVELING) startRamp(STATE_LEVELING);  // keep a ramp already running
+    } else {
+        applyTilt(pitch, roll);
+        state = STATE_STREAMING;
+    }
+    serialSendAck();
 }
 
 void enterManual() {
-  state = STATE_MANUAL;
-  curPitch = curRoll = 0;   // frame mode starts again from a known value
+    state = STATE_MANUAL;
+    curPitch = curRoll = 0;  // frame mode starts again from a known value
 }
 
 void printHelp() {
-  Serial.println(F("# H home  U up  D down  F/B/L/R move  f/b/l/r tilt"));
-  Serial.println(F("# a/d rotate  s rotate L-R  1-4 quadrants  S square  T cross"));
-  Serial.println(F("# o circle  O tilt-rotation  m startup  z random  X release"));
-  Serial.println(F("# <p,r> control with watchdog  I<p>,<r> tilt  M<p>,<r> displace (moveSmooth)  P<x>,<y> movePlatform"));
-  Serial.println(F("# J<n>,<ang> single servo"));
+    Serial.println(F("# H home  U up  D down  F/B/L/R move  f/b/l/r tilt"));
+    Serial.println(F("# a/d rotate  s rotate L-R  1-4 quadrants  S square  T cross"));
+    Serial.println(F("# o circle  O tilt-rotation  m startup  z random  X release"));
+    Serial.println(
+        F("# <p,r> control with watchdog  I<p>,<r> tilt  M<p>,<r> displace (moveSmooth)  P<x>,<y> movePlatform"));
+    Serial.println(F("# J<n>,<ang> single servo"));
 }
 
 void printStatus() {
-  Serial.print(F("# state="));
-  Serial.println(stateName(state));
-  Serial.print(F("# servos="));
-  for (int n = 1; n <= 6; n++) {
-    Serial.print(platform.readServo(n));
-    if (n < 6) Serial.print('/');
-  }
-  Serial.println();
+    Serial.print(F("# state="));
+    Serial.println(stateName(state));
+    Serial.print(F("# servos="));
+    for (int n = 1; n <= 6; n++) {
+        Serial.print(platform.readServo(n));
+        if (n < 6) Serial.print('/');
+    }
+    Serial.println();
 }
 
 // Single-letter commands (from the original sketch).
 bool runLetter(char c) {
-  switch (c) {
-    case 'H': platform.HomePosition(); break;
-    case 'U': platform.UpPosition();   break;
-    case 'D': platform.DownPosition(); break;
-    case 'F': platform.MoveFront();    break;
-    case 'B': platform.MoveBack();     break;
-    case 'L': platform.TurnLeft();     break;
-    case 'R': platform.TurnRight();    break;
-    case 'f': platform.TiltForward();  break;
-    case 'b': platform.TiltBack();     break;
-    case 'l': platform.TiltLeft();     break;
-    case 'r': platform.TiltRight();    break;
-    case 'a': platform.RotateLeft();   break;
-    case 'd': platform.RotateRight();  break;
-    case 's': platform.L_R_Rotate();   break;
-    case '1': platform.Quadrant1();    break;
-    case '2': platform.Quadrant2();    break;
-    case '3': platform.Quadrant3();    break;
-    case '4': platform.Quadrant4();    break;
-    case 'S': platform.Square();       break;
-    case 'T': platform.Cross();        break;
-    case 'o': platform.Circle();       break;
-    case 'O': platform.TiltRotation(); break;
-    case 'm': platform.StartupMoves(); break;
-    case 'z': platform.RandomMoves();  break;
-    case 'X': platform.off(); state = STATE_IDLE; curPitch = curRoll = 0; return true;
-    default:  return false;
-  }
-  enterManual();
-  return true;
+    switch (c) {
+        case 'H':
+            platform.HomePosition();
+            break;
+        case 'U':
+            platform.UpPosition();
+            break;
+        case 'D':
+            platform.DownPosition();
+            break;
+        case 'F':
+            platform.MoveFront();
+            break;
+        case 'B':
+            platform.MoveBack();
+            break;
+        case 'L':
+            platform.TurnLeft();
+            break;
+        case 'R':
+            platform.TurnRight();
+            break;
+        case 'f':
+            platform.TiltForward();
+            break;
+        case 'b':
+            platform.TiltBack();
+            break;
+        case 'l':
+            platform.TiltLeft();
+            break;
+        case 'r':
+            platform.TiltRight();
+            break;
+        case 'a':
+            platform.RotateLeft();
+            break;
+        case 'd':
+            platform.RotateRight();
+            break;
+        case 's':
+            platform.L_R_Rotate();
+            break;
+        case '1':
+            platform.Quadrant1();
+            break;
+        case '2':
+            platform.Quadrant2();
+            break;
+        case '3':
+            platform.Quadrant3();
+            break;
+        case '4':
+            platform.Quadrant4();
+            break;
+        case 'S':
+            platform.Square();
+            break;
+        case 'T':
+            platform.Cross();
+            break;
+        case 'o':
+            platform.Circle();
+            break;
+        case 'O':
+            platform.TiltRotation();
+            break;
+        case 'm':
+            platform.StartupMoves();
+            break;
+        case 'z':
+            platform.RandomMoves();
+            break;
+        case 'X':
+            platform.off();
+            state = STATE_IDLE;
+            curPitch = curRoll = 0;
+            return true;
+        default:
+            return false;
+    }
+    enterManual();
+    return true;
 }
 
-void handleLine(char *line) {
-  int v[2];
+void handleLine(char* line) {
+    int v[2];
 
-  // <pitch,roll> -> frame from the PC control loop
-  if (line[0] == '<') {
-    char *close = strchr(line, '>');
-    if (!close || close[1] != '\0') { serialSendError(F("format <pitch,roll>")); return; }
-    *close = '\0';
-    if (serialParseNumbers(line + 1, v, 2) != 2) { serialSendError(F("format <pitch,roll>")); return; }
-    handleFrame(v[0], v[1]);
-    return;
-  }
+    // <pitch,roll> -> frame from the PC control loop
+    if (line[0] == '<') {
+        char* close = strchr(line, '>');
+        if (!close || close[1] != '\0') {
+            serialSendError(F("format <pitch,roll>"));
+            return;
+        }
+        *close = '\0';
+        if (serialParseNumbers(line + 1, v, 2) != 2) {
+            serialSendError(F("format <pitch,roll>"));
+            return;
+        }
+        handleFrame(v[0], v[1]);
+        return;
+    }
 
-  // Single-letter commands
-  if (line[1] == '\0') {
-    if (line[0] == '?') { printStatus(); printHelp(); serialSendAck(); return; }
-    if (runLetter(line[0])) { serialSendAck(); return; }
-    serialSendError(F("unknown command (send ? for help)"));
-    return;
-  }
+    // Single-letter commands
+    if (line[1] == '\0') {
+        if (line[0] == '?') {
+            printStatus();
+            printHelp();
+            serialSendAck();
+            return;
+        }
+        if (runLetter(line[0])) {
+            serialSendAck();
+            return;
+        }
+        serialSendError(F("unknown command (send ? for help)"));
+        return;
+    }
 
-  // Commands with numbers
-  switch (line[0]) {
-    case 'I':
-      if (serialParseNumbers(line + 1, v, 2) != 2) { serialSendError(F("usage: I<pitch>,<roll>")); return; }
-      platform.tiltSmooth(v[0], v[1]);
-      break;
-    case 'M':
-      if (serialParseNumbers(line + 1, v, 2) != 2) { serialSendError(F("usage: M<pitch>,<roll>")); return; }
-      platform.moveSmooth(v[0], v[1]);
-      break;
-    case 'P':
-      if (serialParseNumbers(line + 1, v, 2) != 2) { serialSendError(F("usage: P<x>,<y>")); return; }
-      platform.movePlatform(v[0], v[1]);
-      break;
-    case 'J':
-      if (serialParseNumbers(line + 1, v, 2) != 2 || v[0] < 1 || v[0] > 6) {
-        serialSendError(F("usage: J<n>,<angle> (n = 1-6)")); return;
-      }
-      platform.writeServo(v[0], v[1]);
-      break;
-    default:
-      serialSendError(F("unknown command (send ? for help)"));
-      return;
-  }
-  enterManual();
-  serialSendAck();
+    // Commands with numbers
+    switch (line[0]) {
+        case 'I':
+            if (serialParseNumbers(line + 1, v, 2) != 2) {
+                serialSendError(F("usage: I<pitch>,<roll>"));
+                return;
+            }
+            platform.tiltSmooth(v[0], v[1]);
+            break;
+        case 'M':
+            if (serialParseNumbers(line + 1, v, 2) != 2) {
+                serialSendError(F("usage: M<pitch>,<roll>"));
+                return;
+            }
+            platform.moveSmooth(v[0], v[1]);
+            break;
+        case 'P':
+            if (serialParseNumbers(line + 1, v, 2) != 2) {
+                serialSendError(F("usage: P<x>,<y>"));
+                return;
+            }
+            platform.movePlatform(v[0], v[1]);
+            break;
+        case 'J':
+            if (serialParseNumbers(line + 1, v, 2) != 2 || v[0] < 1 || v[0] > 6) {
+                serialSendError(F("usage: J<n>,<angle> (n = 1-6)"));
+                return;
+            }
+            platform.writeServo(v[0], v[1]);
+            break;
+        default:
+            serialSendError(F("unknown command (send ? for help)"));
+            return;
+    }
+    enterManual();
+    serialSendAck();
 }
 
 void setup() {
-  serialInit(BAUD_RATE);
-  Wire.begin();
-  platform.init();
-  Serial.println(F("# Stewart ready (PCA9685). Servos limp until the first command."));
-  Serial.println(F("# Send H to go home, ? for help."));
+    serialInit(BAUD_RATE);
+    Wire.begin();
+    platform.init();
+    Serial.println(F("# Stewart ready (PCA9685). Servos limp until the first command."));
+    Serial.println(F("# Send H to go home, ? for help."));
 }
 
 void loop() {
-  char *line;
-  while (serialReadLine(line)) handleLine(line);
-  checkWatchdog();
-  updateRamp();
+    char* line;
+    while (serialReadLine(line)) handleLine(line);
+    checkWatchdog();
+    updateRamp();
 }
