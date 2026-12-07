@@ -54,9 +54,9 @@ def make_canvas(config: dict) -> np.ndarray:
     cv2.rectangle(c, (x0, y0), (x1, y1), RED, -1)
     cv2.rectangle(c, (x0 + wall, y0 + wall), (x1 - wall, y1 - wall), FLOOR, -1)
     xm = (x0 + x1) // 2
-    c[y0:y0 + wall, xm - gap // 2:xm + gap // 2] = FLOOR            # exit (top)
-    for xe in (x0 + 70, xm, x1 - 70):                                # entrances (bottom)
-        c[y1 - wall + 1:y1 + 1, xe - gap // 2:xe + gap // 2] = FLOOR
+    c[y1 - wall + 1:y1 + 1, xm - gap // 2:xm + gap // 2] = FLOOR    # exit (bottom)
+    for xe in (x0 + 70, xm, x1 - 70):                                # entrances (top = front)
+        c[y0:y0 + wall, xe - gap // 2:xe + gap // 2] = FLOOR
     for k in range(1, 5):                                            # some inner walls
         y = y0 + k * (y1 - y0) // 5
         xa, xb = (x0, x1 - 120) if k % 2 else (x0 + 120, x1)

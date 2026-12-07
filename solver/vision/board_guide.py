@@ -11,7 +11,8 @@ Target (config homography.guide_*): the whole board centred on guide_center_px a
 guide_px_per_mm, drawn with the orientation given by homography.corner_rotation.
 
 Orientation: the 4 red corners alone cannot tell a board turned 180 deg. After warping, the side
-of the red frame with the 3 entrances (most door-sized gaps) must be the canvas bottom; the side
+of the red frame with the 3 entrances (most door-sized gaps) must be the canvas top (the platform
+FRONT, see board.red_corner_dst_px); the side
 where it is found says how much the board is turned.
 
 Run it alone (with the platform level):
@@ -31,7 +32,7 @@ from utils import load_config, open_camera  # noqa: E402
 from vision import homography as hg  # noqa: E402
 
 SIDES = ("top", "right", "bottom", "left")      # clockwise, canvas sides of the red frame
-ENTRANCE_SIDE = 2                               # the 3 entrances are at the canvas bottom
+ENTRANCE_SIDE = 0                               # the 3 entrances (FRONT) are at the canvas top
 DOOR_MM = 20.0                                  # maze door (gap in the red frame) width
 SCALE_TOL = 0.05                                # +-5 % size before asking to move the camera
 ANGLE_TOL_DEG = 2.0
@@ -64,14 +65,16 @@ def target_layout(config: dict, frame_size: tuple[int, int] = (1280, 720)) -> di
     centre_img = np.asarray(h.get("guide_center_px", [frame_size[0] / 2, frame_size[1] / 2]), dtype=np.float64)
     k = int(h["corner_rotation"])
 
+    side_mid = (red + np.roll(red, -1, axis=0)) / 2         # top, right, bottom, left
+
     def to_img(p):
         return centre_img + scale * _rotate_cw(np.atleast_2d(p) - centre_canvas, k)
 
     return {
         "red": to_img(red).astype(np.float32),
         "board": to_img(outline).astype(np.float32),
-        "exit": to_img((red[0] + red[1]) / 2)[0],
-        "entrances": to_img((red[2] + red[3]) / 2)[0],
+        "entrances": to_img(side_mid[ENTRANCE_SIDE])[0],
+        "exit": to_img(side_mid[(ENTRANCE_SIDE + 2) % 4])[0],
     }
 
 
@@ -173,7 +176,7 @@ def draw_guide(frame: np.ndarray, res: dict) -> np.ndarray:
     col = ok_col if res.get("ready") else bad_col
     cv2.polylines(view, [t["board"].astype(np.int32)], True, (255, 255, 0), 1, cv2.LINE_AA)
     cv2.polylines(view, [t["red"].astype(np.int32)], True, col, 2, cv2.LINE_AA)
-    for name, p in (("EXIT (1 gap)", t["exit"]), ("3 ENTRANCES", t["entrances"])):
+    for name, p in (("EXIT (1 gap)", t["exit"]), ("3 ENTRANCES (FRONT)", t["entrances"])):
         (tw, _), _ = cv2.getTextSize(name, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
         cv2.putText(view, name, (int(p[0] - tw / 2), int(p[1] + 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 0), 2)
     if res.get("found"):

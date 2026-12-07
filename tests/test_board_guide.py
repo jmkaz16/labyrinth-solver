@@ -60,11 +60,11 @@ class TestTarget(BoardGuideTestCase):
         np.testing.assert_allclose(b.mean(axis=0), [640, 360], atol=0.5)
         self.assertTrue((b >= 0).all() and (b[:, 0] < 1280).all() and (b[:, 1] < 720).all())
 
-    def test_rotation_2_puts_exit_at_the_bottom(self):
-        self.assertLess(self.target["exit"][1], self.target["entrances"][1])
+    def test_entrances_at_the_top_and_rotation_2_flips_them(self):
+        self.assertLess(self.target["entrances"][1], self.target["exit"][1])     # front at the top
         self.cfg["homography"]["corner_rotation"] = 2
         t = bg.target_layout(self.cfg, CAMERA_SIZE)
-        self.assertGreater(t["exit"][1], t["entrances"][1])
+        self.assertGreater(t["entrances"][1], t["exit"][1])
 
 
 class TestPlacement(BoardGuideTestCase):
@@ -102,7 +102,7 @@ class TestPlacement(BoardGuideTestCase):
         res = self.check(np.roll(self.target["board"], 2, axis=0))   # same place, turned 180 deg
         o = res["orientation"]
         self.assertFalse(o["ok"])
-        self.assertEqual(o["entrance_side"], "top")
+        self.assertEqual(o["entrance_side"], "bottom")
         self.assertEqual(o["board_turns_cw"], 2)
         self.assertEqual(o["suggested_rotation"], 2)
         self.assertFalse(res["ready"])
@@ -112,7 +112,7 @@ class TestPlacement(BoardGuideTestCase):
         c = self.target["board"].mean(axis=0)
         quad = c + bg._rotate_cw(self.target["board"] - c, 1)        # board turned 90 deg clockwise
         o = self.check(quad)["orientation"]
-        self.assertEqual(o["entrance_side"], "left")
+        self.assertEqual(o["entrance_side"], "right")
         self.assertEqual(o["board_turns_cw"], 3)
         self.cfg["homography"]["corner_rotation"] = o["suggested_rotation"]
         self.assertTrue(self.check(quad)["orientation"]["ok"])

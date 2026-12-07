@@ -43,16 +43,18 @@ board:
     - 641
   - - 20
     - 641
-  # Outer corners of the red maze rectangle on the canvas (from the STL), clockwise from top-left
+  # Outer corners of the red maze rectangle on the canvas, clockwise from top-left. From the STL
+  # turned 180 deg: canvas TOP = FRONT of the platform = side with the 3 entrances,
+  # canvas bottom = side with the single exit gap (the servo code uses the same front).
   red_corner_dst_px:
-  - [20.0, 79.2]
-  - [560.8, 79.2]
-  - [560.8, 582.5]
-  - [20.0, 582.5]
+  - [79.2, 78.5]
+  - [620.0, 78.5]
+  - [620.0, 581.8]
+  - [79.2, 581.8]
 homography:
   search_window_px: 40      # tracking window around each corner (camera px)
   min_blob_ratio: 0.05      # red blobs smaller than this fraction of the largest are ignored
-  corner_rotation: 2        # 0-3: 0 = single exit gap at the image top, 2 = exit gap at the image bottom
+  corner_rotation: 0        # 0-3: 0 = the 3 entrances (front) at the image top; 2 = at the image bottom
   guide_px_per_mm: 2.5      # board_guide: target size of the board in the camera image
   guide_center_px: [640, 360]  # board_guide: where the board centre should be (camera px)
   guide_tolerance_px: 20    # board_guide: max corner error to accept the placement

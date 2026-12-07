@@ -10,7 +10,8 @@
 How H is found:
   The plane is the top of the red maze walls. Its 4 points are the 4 OUTER
   corners of the red maze rectangle, whose canvas positions come from the STL
-  (config board.red_corner_dst_px, clockwise from top-left).
+  (config board.red_corner_dst_px, clockwise from top-left). The canvas top is the platform
+  FRONT: the side with the 3 entrances.
 
   1. Full search (first frame, or when tracking is lost):
      red mask (hsv_ranges.wall_inner_red) -> small opening -> connected
