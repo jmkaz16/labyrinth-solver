@@ -42,6 +42,16 @@ board:
     - 641
   - - 20
     - 641
+  # Outer corners of the red maze rectangle on the canvas (from the STL), clockwise from top-left
+  red_corner_dst_px:
+  - [20.0, 79.2]
+  - [560.8, 79.2]
+  - [560.8, 582.5]
+  - [20.0, 582.5]
+homography:
+  search_window_px: 40      # tracking window around each corner (camera px)
+  min_blob_ratio: 0.05      # red blobs smaller than this fraction of the largest are ignored
+  corner_rotation: 0        # 0-3: shift if the camera is mounted rotated
 hsv_ranges:
   floor_white:
     h_min: 0
