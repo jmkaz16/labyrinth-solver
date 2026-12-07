@@ -2,9 +2,16 @@
 
 "PC" refers to the host running `solver/` (a Raspberry Pi or a laptop). "Arduino" refers to the microcontroller running `firmware/`.
 
-## 1. Coordinate System, Units & Sign Conventions
+## Coordinate System, Units & Sign Conventions
 
 All modules reading or writing positions and tilt commands must adhere to these definitions:
+
+- **Board Orientation Reference:** The labyrinth must be mounted on the Stewart platform following the canonical top-down camera view shown below:
+
+  ![Labyrinth Orientation](imgs/labyrinth.jpeg)
+
+  - **Forward / Front (`-Y` in image / Top edge):** Commanding a **forward** tilt lowers the **top edge** of the labyrinth image (`pitch > 0`), rolling the marble toward `-Y` (up in the image). Conversely, lowering the **bottom edge** (rear) tilts toward `+Y` (`pitch < 0`).
+  - **Left / Right (`-X` / `+X` in image):** Commanding a **left** tilt lowers the **left edge** of the labyrinth image (`roll < 0`), rolling the marble toward `-X`. Commanding a **right** tilt lowers the **right edge** (`roll > 0`), rolling the marble toward `+X`.
 
 - **Image Coordinate System (Post-Homography):**
   - **Origin `(0, 0)`:** Top-left corner of the rectified canvas.
@@ -15,32 +22,43 @@ All modules reading or writing positions and tilt commands must adhere to these 
   - **Allowed range:** `[-max_tilt_deg, +max_tilt_deg]` (`±15.0°`, defined in `settings.yaml` and `config.h`).
 - **Physical Sign Mapping (Image ↔ Platform):** *(Verify polarity on first hardware power-up)*
   - **X Axis (`roll`):** Moving the marble toward **`+X` (right)** lowers the right side of the board $\rightarrow$ **`roll > 0`**. (Toward `-X` / left $\rightarrow$ `roll < 0`).
-  - **Y Axis (`pitch`):** Moving the marble toward **`+Y` (down in image / front)** lowers the front of the board $\rightarrow$ **`pitch < 0`**. (Toward `-Y` / up in image $\rightarrow$ `pitch > 0`).
+  - **Y Axis (`pitch`):** Moving the marble toward **`+Y` (down in image / rear)** lowers the bottom side of the board $\rightarrow$ **`pitch < 0`**. (Toward `-Y` / up in image / front $\rightarrow$ `pitch > 0`).
 
 ---
 
-## 2. Board Geometry & Vision Parameters
+## Physical Layout Setup (Fixed External Camera Rig)
+
+- **Camera Mounting Rig:** The USB camera is rigidly attached to the **central column of a tripod** (with three lateral legs spread outward outside the camera's field of view), pointing straight down (nadir view) at the center of the labyrinth.
+- **Camera-to-Labyrinth Vertical Distance (Lens Height):** `24 cm` from the camera lens directly down to the flat labyrinth surface.
+- **Static Camera Calibration Constraint:** Because the camera is mounted on a **stationary external tripod** rather than attached to the moving platform:
+  1. Intrinsic lens calibration and perspective homography (`H`) rely on **markerless visual feature extraction** to detect the **4 outer corners of the rectangular board frame** (`[TL, TR, BR, BL]` in clockwise order), without physical fiducial stickers.
+  2. Initial calibration (`0: INIT`) must be captured while the platform is level at `homePosition()` (`0.0°, 0.0°`) against a high-contrast background so the outer rectangular perimeter is cleanly segmented.
+  3. The camera's field of view at `24 cm` must retain sufficient outer margin around the board so all 4 frame corners remain visible and sharp throughout dynamic board tilts (`±15°`).
+
+---
+
+## Board Geometry & Vision Parameters
 
 The board has a **rectangular outer frame of `222.92 mm × 230.87 mm`** (vertical orientation: `222.92 mm` along X, `230.87 mm` along Y), with **`20.00 mm` corridors**, **`5.00 mm` walls**, and a **Ø `16 mm` dark matte marble**. The inner $A^*$ labyrinth uses **red walls** (`wall_inner_red`), and the outer return lane uses **dark blue walls** (`wall_outer_blue`).
 
 - **Camera Capture Resolution:** **`1280 × 720 px`** (fixed for intrinsic calibration and runtime).
 - **Metric Scale (Post-Homography):** `2.6915 px/mm` + `20 px` safety margin on all four sides.
 - **Rectified Canvas Size:** **`640 × 661 px`** (`canvas_width = 640`, `canvas_height = 661`).
-- **Homography Destination Points (`aruco_dst_pts`):**
-  - Uses **4 ArUco markers (`DICT_4X4_50`, IDs `[0, 1, 2, 3]`, ~`11.5 × 11.5 mm` matte)** mounted at equal height on the **4 top corners of the outer rectangular frame** in clockwise order `[TL, TR, BR, BL]`:
-    1. Top-Left (`ID 0` — TL): `(20, 20)`
-    2. Top-Right (`ID 1` — TR): `(620, 20)`
-    3. Bottom-Right (`ID 2` — BR): `(620, 641)`
-    4. Bottom-Left (`ID 3` — BL): `(20, 641)`
+- **Homography Destination Points (`board_dst_pts`):**
+  - Obtained by extracting and ordering the **4 outer corners of the rectangular board frame** via feature extraction in clockwise order `[TL, TR, BR, BL]`, mapped onto the rectified canvas with a `20 px` perimeter margin:
+    1. Top-Left (`TL`): `(20, 20)`
+    2. Top-Right (`TR`): `(620, 20)`
+    3. Bottom-Right (`BR`): `(620, 641)`
+    4. Bottom-Left (`BL`): `(20, 641)`
 - **Discrete Occupancy Grid ($A^*$):**
   - **Cell resolution:** `5 × 5 px` per cell (~11 cells per `20 mm` corridor).
   - **Matrix dimensions:** **`128 × 132` cells** (`shape = (132, 128)`, indexed as `grid[row_y, col_x]`).
-  - **Cell encoding:** `0` = traversable white floor; `1` = obstacle (red inner walls, dark blue outer walls, frame exterior, and masked ArUco marker regions).
+  - **Cell encoding:** `0` = traversable white floor; `1` = obstacle (red inner walls, dark blue outer walls, and frame exterior).
   - **Obstacle inflation:** Dilate `1` cells by **`18 px`** (`~4 cells`) to account for the `16 px` marble radius plus clearance.
 
 ---
 
-## 3. UART Communication Protocol (PC ↔ Arduino)
+## UART Communication Protocol (PC ↔ Arduino)
 
 - **Serial Port Settings:** `115200 bps` (`baud_rate`), `8N1`, no hardware flow control (`RTS/CTS = False`).
 - **Control Loop Frequency:** `30 Hz` (`~33 ms` per cycle).
@@ -57,7 +75,7 @@ The board has a **rectangular outer frame of `222.92 mm × 230.87 mm`** (vertica
 
 ---
 
-## 4. Synchronized State Machine
+## Synchronized State Machine
 
 | State | Entry Trigger | PC Action | Arduino Action |
 | :--- | :--- | :--- | :--- |
@@ -68,7 +86,7 @@ The board has a **rectangular outer frame of `222.92 mm × 230.87 mm`** (vertica
 
 ---
 
-## 5. Configuration & Data Persistence Rules
+## Configuration & Data Persistence Rules
 
 Hardcoded magic numbers are prohibited across all modules. All parameters are centralized in two files:
 
@@ -127,7 +145,7 @@ serial:
 
 ---
 
-## 6. Module Interfaces & Function Signatures
+## Module Interfaces & Function Signatures
 
 ### Solver (`solver/`)
 
