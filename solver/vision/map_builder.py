@@ -96,10 +96,15 @@ def _segment(warped_frame: np.ndarray, config: dict, inflation_px: int | None = 
     free = ~(red | blue)
     if board_region:              # laberinto y huecos: dentro del rectángulo de aruco_dst_pts
         free &= _board_region_mask(config)
-    if require_white:             # RETORNO: además, el suelo tiene que ser BLANCO (hsv_ranges.floor_white).
-        # Lo que no es blanco (mesa, rotulador...) cuenta como pared. Se quitan las motas pequeñas
-        # no blancas (ruido, sombras sueltas) para que no cierren el carril.
-        not_white = _clean_walls(build_hsv_mask(hsv, hsv_r["floor_white"]) == 0, band)
+    if require_white:             # RETORNO: además, el suelo tiene que ser BLANCO o GRIS (sombras).
+        # Se usa la saturación de hsv_ranges.floor_white (poco color), pero con un brillo mínimo más
+        # bajo, board.return_floor_v_min (80 si no está en el yaml): así las sombras grises cuentan
+        # como suelo y lo casi negro (franja negra de la homografía, cables) no.
+        # Lo que no es blanco ni gris (mesa, rotulador...) cuenta como pared. Se quitan las motas
+        # pequeñas (ruido) para que no cierren el carril.
+        floor_range = dict(hsv_r["floor_white"])
+        floor_range["v_min"] = int(b.get("return_floor_v_min", 80))
+        not_white = _clean_walls(build_hsv_mask(hsv, floor_range) == 0, band)
         free &= ~not_white
 
     r = int(b["wall_inflation_px"] if inflation_px is None else inflation_px)
@@ -215,7 +220,7 @@ def build_return_grid(warped_frame: np.ndarray, config: dict) -> np.ndarray:
     marco del laberinto (franja de wall_thickness_mm del borde del cuadrado rojo).
     Las paredes se engordan board.return_inflation_px (o wall_inflation_px si no está).
     Límite exterior (no el rectángulo de los ArUco): el retorno es solo lo que queda ENTRE el
-    cuadrado rojo y la línea azul, y además tiene que ser suelo BLANCO (hsv_ranges.floor_white). Opción activa: B (relleno). La A (envolvente) está comentada."""
+    cuadrado rojo y la línea azul, y además tiene que ser suelo BLANCO o GRIS (saturación de hsv_ranges.floor_white, brillo >= board.return_floor_v_min). Opción activa: B (relleno). La A (envolvente) está comentada."""
     s = _segment(warped_frame, config, _return_inflation_px(config), board_region=False, require_white=True)
     x0, y0, x1, y1 = _maze_box(s["red"], _wall_band_px(config) ** 2)
     band = _wall_band_px(config)
