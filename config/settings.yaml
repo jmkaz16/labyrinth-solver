@@ -53,6 +53,9 @@ homography:
   search_window_px: 40      # tracking window around each corner (camera px)
   min_blob_ratio: 0.05      # red blobs smaller than this fraction of the largest are ignored
   corner_rotation: 2        # 0-3: 0 = single exit gap at the image top, 2 = exit gap at the image bottom
+  guide_px_per_mm: 2.5      # board_guide: target size of the board in the camera image
+  guide_center_px: [640, 360]  # board_guide: where the board centre should be (camera px)
+  guide_tolerance_px: 20    # board_guide: max corner error to accept the placement
 hsv_ranges:
   floor_white:
     h_min: 0
