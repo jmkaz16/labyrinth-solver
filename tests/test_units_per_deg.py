@@ -1,9 +1,9 @@
-"""Hardware test: measure serial.units_per_deg and check tilt signs (docs/SPEC.md, section 1).
+"""Hardware test: measure serial.units_per_deg and check tilt signs (docs/architecture.md, section 1).
 
 Needs the real platform (Arduino + PCA9685 + servos powered) and a phone with a
 level / inclinometer app. No camera needed.
 
-    cd pc_software
+    # from the repository root
     python tests/test_units_per_deg.py                 # port from settings.yaml
     python tests/test_units_per_deg.py --port COM5 --units 60
 
@@ -29,9 +29,9 @@ import time
 import unittest
 from pathlib import Path
 
-PC_SOFTWARE = Path(__file__).resolve().parent.parent
-if str(PC_SOFTWARE) not in sys.path:
-    sys.path.insert(0, str(PC_SOFTWARE))
+SOLVER_DIR = Path(__file__).resolve().parents[1] / "solver"
+if str(SOLVER_DIR) not in sys.path:
+    sys.path.insert(0, str(SOLVER_DIR))
 
 from utils import load_config  # noqa: E402
 

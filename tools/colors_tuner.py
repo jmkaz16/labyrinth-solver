@@ -3,9 +3,9 @@ import sys
 import cv2
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "solver"))
 from utils import DEFAULT_SETTINGS_PATH, build_hsv_mask, load_config, open_camera, save_config_section  # noqa: E402
-from vision.calibration import compute_homography, apply_calibration, warp_board  # noqa: E402
+from vision.homography import compute_homography, apply_calibration, warp_board  # noqa: E402
 
 
 def save_hsv_ranges(settings_path: str, hsv_ranges: dict) -> None:

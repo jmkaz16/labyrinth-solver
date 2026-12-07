@@ -1,9 +1,9 @@
-"""Hardware test: PC <-> Arduino link and firmware state machine (docs/SPEC.md, sections 3 and 4).
+"""Hardware test: PC <-> Arduino link and firmware state machine (docs/architecture.md, sections 3 and 4).
 
 Needs only the Arduino connected by USB (servo power supply optional: with it
 the board tilts slightly and you can watch it level itself).
 
-    cd pc_software
+    # from the repository root
     python tests/test_serial_link.py                  # port from settings.yaml
     python tests/test_serial_link.py --port COM5 --seconds 5 --tilt-deg 2
 
@@ -28,9 +28,9 @@ import time
 import unittest
 from pathlib import Path
 
-PC_SOFTWARE = Path(__file__).resolve().parent.parent
-if str(PC_SOFTWARE) not in sys.path:
-    sys.path.insert(0, str(PC_SOFTWARE))
+SOLVER_DIR = Path(__file__).resolve().parents[1] / "solver"
+if str(SOLVER_DIR) not in sys.path:
+    sys.path.insert(0, str(SOLVER_DIR))
 
 from utils import load_config  # noqa: E402
 

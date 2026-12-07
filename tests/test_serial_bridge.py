@@ -1,6 +1,6 @@
-"""Unit tests for pc_software/comms/serial_bridge.py (docs/SPEC.md, sections 3 and 6).
+"""Unit tests for solver/comms/serial_bridge.py (docs/architecture.md, sections 3 and 6).
 
-Run from pc_software/:
+Run from the repository root:
     python -m unittest tests.test_serial_bridge -v
 
 No Arduino needed: serial.Serial is replaced by a fake port and the clock is
@@ -13,9 +13,9 @@ from unittest import mock
 
 import serial
 
-PC_SOFTWARE = Path(__file__).resolve().parent.parent
-if str(PC_SOFTWARE) not in sys.path:
-    sys.path.insert(0, str(PC_SOFTWARE))
+SOLVER_DIR = Path(__file__).resolve().parents[1] / "solver"
+if str(SOLVER_DIR) not in sys.path:
+    sys.path.insert(0, str(SOLVER_DIR))
 
 from comms import serial_bridge  # noqa: E402
 from comms.serial_bridge import SerialBridge  # noqa: E402

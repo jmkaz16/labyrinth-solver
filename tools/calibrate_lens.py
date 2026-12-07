@@ -3,7 +3,7 @@ import sys
 import cv2
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "solver"))
 from utils import DEFAULT_SETTINGS_PATH, load_config, open_camera, save_config_section  # noqa: E402
 
 

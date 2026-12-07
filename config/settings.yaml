@@ -25,8 +25,9 @@ board:
   canvas_width: 640
   canvas_height: 661
   grid_cell_px: 5
-  ball_radius_px: 16
-  wall_inflation_px: 18
+  ball_radius_px: 22
+  wall_inflation_px: 22
+  wall_thickness_mm: 5.0
   aruco_ids:
   - 0
   - 1
@@ -97,3 +98,4 @@ serial:
   port: COM3
   baud_rate: 115200
   timeout_comm: 50
+  units_per_deg: 10.0

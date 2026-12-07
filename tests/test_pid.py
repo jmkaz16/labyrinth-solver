@@ -1,6 +1,6 @@
-"""Unit tests for pc_software/control/pid.py (docs/SPEC.md, sections 1 and 6).
+"""Unit tests for solver/control/pid.py (docs/architecture.md, sections 1 and 6).
 
-Run from pc_software/:
+Run from the repository root:
     python -m unittest tests.test_pid -v
 (also works with pytest if installed: python -m pytest tests/test_pid.py)
 
@@ -11,9 +11,9 @@ import sys
 import unittest
 from pathlib import Path
 
-PC_SOFTWARE = Path(__file__).resolve().parent.parent
-if str(PC_SOFTWARE) not in sys.path:
-    sys.path.insert(0, str(PC_SOFTWARE))
+SOLVER_DIR = Path(__file__).resolve().parents[1] / "solver"
+if str(SOLVER_DIR) not in sys.path:
+    sys.path.insert(0, str(SOLVER_DIR))
 
 from control.pid import compute_tilt, reset_pid  # noqa: E402
 from utils import load_config  # noqa: E402

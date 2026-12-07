@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 import yaml
 
-DEFAULT_SETTINGS_PATH = Path(__file__).resolve().parent / "config" / "settings.yaml"
+DEFAULT_SETTINGS_PATH = Path(__file__).resolve().parents[1] / "config" / "settings.yaml"
 
 
 def load_config(settings_path: Path = DEFAULT_SETTINGS_PATH) -> dict:
