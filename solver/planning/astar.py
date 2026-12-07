@@ -210,30 +210,52 @@ def get_next_target(
     current_pos_px: tuple[float, float],
     lookahead_px: float = 35.0,
     replan_threshold_px: float = 25.0
-) -> tuple[tuple[int, int], bool]:
-    """Returns (target_px, needs_replan) where needs_replan is True if deviation > replan_threshold_px."""
+) -> tuple[tuple[float, float], bool]:
+    """Returns (target_px, needs_replan) where needs_replan is True if deviation > replan_threshold_px.
+
+    OBJETIVO CONTINUO: la canica se proyecta sobre la ruta (sobre los tramos entre waypoints, no
+    sobre el waypoint más cercano) y el objetivo se coloca EXACTAMENTE lookahead_px más adelante a
+    lo largo de la ruta, interpolando entre waypoints. Así el objetivo se desliza suave en vez de
+    saltar de casilla en casilla (5-7 px). target_px lleva decimales (px con una cifra decimal).
+    """
     if not path_px:
-        return (int(current_pos_px[0]), int(current_pos_px[1])), True
+        return (float(current_pos_px[0]), float(current_pos_px[1])), True
 
     if _follower["path"] is not path_px:  # ruta nueva (plan_path o replanificación)
         _follower["path"] = path_px
         _follower["idx"] = 0
 
     P = np.asarray(path_px, dtype=float)
-    s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]  # longitud de arco acumulada
     pos = np.asarray(current_pos_px, dtype=float)
+    if len(P) == 1:                       # ruta de un solo punto: el objetivo es ese punto
+        deviation = float(np.hypot(*(P[0] - pos)))
+        return (float(P[0, 0]), float(P[0, 1])), deviation > replan_threshold_px
 
-    # Punto más cercano buscado solo en una ventana (en longitud de arco) alrededor del avance
+    seg = np.diff(P, axis=0)                          # tramos entre waypoints consecutivos
+    seg_len = np.hypot(*seg.T)
+    s = np.r_[0.0, np.cumsum(seg_len)]                # longitud de arco acumulada en cada waypoint
+
+    # Tramos candidatos: solo en una ventana (en longitud de arco) alrededor del avance, para no
+    # "saltar" a un tramo de la ruta que pase al otro lado de una pared.
     i = _follower["idx"]
-    window = np.flatnonzero((s >= s[i] - replan_threshold_px) &
-                            (s <= s[i] + 2.0 * (lookahead_px + replan_threshold_px)))
-    d = np.hypot(*(P[window] - pos).T)
-    k = int(window[int(d.argmin())])
-    deviation = float(d.min())
-    _follower["idx"] = max(i, k)  # el avance nunca retrocede
+    cand = np.flatnonzero((s[:-1] >= s[i] - replan_threshold_px) &
+                          (s[:-1] <= s[i] + 2.0 * (lookahead_px + replan_threshold_px)))
+    if len(cand) == 0:
+        cand = np.array([min(i, len(seg) - 1)])
 
-    # Objetivo: lookahead_px por delante a lo largo de la ruta (o el último punto)
-    ahead = np.flatnonzero(s >= s[k] + lookahead_px)
-    j = int(ahead[0]) if len(ahead) else len(P) - 1
-    xt, yt = path_px[j]
-    return (int(xt), int(yt)), deviation > replan_threshold_px
+    # Proyección de la canica sobre cada tramo candidato -> punto de la ruta más cercano
+    t = ((pos - P[cand]) * seg[cand]).sum(axis=1) / np.maximum(seg_len[cand] ** 2, 1e-9)
+    t = np.clip(t, 0.0, 1.0)
+    proj = P[cand] + seg[cand] * t[:, None]
+    d = np.hypot(*(proj - pos).T)
+    m = int(d.argmin())
+    k = int(cand[m])                                  # tramo donde está la canica
+    deviation = float(d[m])
+    _follower["idx"] = max(i, k)                      # el avance nunca retrocede
+
+    # Objetivo: lookahead_px por delante a lo largo de la ruta (o el final de la ruta)
+    s_target = min(s[k] + t[m] * seg_len[k] + lookahead_px, s[-1])
+    j = min(int(np.searchsorted(s, s_target, side="right")) - 1, len(seg) - 1)
+    f = (s_target - s[j]) / max(seg_len[j], 1e-9)
+    xt, yt = P[j] + f * seg[j]
+    return (round(float(xt), 1), round(float(yt), 1)), deviation > replan_threshold_px
