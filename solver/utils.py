@@ -1,7 +1,14 @@
+import os
 from pathlib import Path
-import cv2
-import numpy as np
-import yaml
+import sys
+
+# Windows: Media Foundation opens the camera in ~0.5 s instead of ~19 s without hardware
+# transforms. Must be set before cv2 is imported (main.py does the same).
+os.environ.setdefault("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0")
+
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+import yaml  # noqa: E402
 
 DEFAULT_SETTINGS_PATH = Path(__file__).resolve().parents[1] / "config" / "settings.yaml"
 
@@ -28,21 +35,32 @@ def save_config_section(section: str, updates: dict, settings_path: Path = DEFAU
 
 
 def open_camera(config: dict, camera_id_override: int | None = None) -> cv2.VideoCapture:
-    """Abre la cámara USB a la resolución final (1280x720)."""
+    """Opens the USB camera at 1280x720 and 30 fps.
+
+    Windows: Media Foundation (MSMF) first. With DirectShow this camera ignores the MJPG request
+    and sends YUY2, which at 1280x720 only gives 10 fps over USB 2 (measured: 10 fps with DSHOW,
+    30 fps with MSMF). DirectShow stays as a fallback."""
     cam_cfg = config.get("camera", {})
     cam_id = int(camera_id_override if camera_id_override is not None else cam_cfg.get("id", 0))
+    width, height = int(cam_cfg.get("width", 1280)), int(cam_cfg.get("height", 720))
 
-    cap = cv2.VideoCapture(cam_id, cv2.CAP_DSHOW)
-    if not cap.isOpened():
-        cap = cv2.VideoCapture(cam_id)
-    if not cap.isOpened():
-        raise RuntimeError(f"No se pudo abrir la cámara USB con ID {cam_id}.")
-
-    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, int(cam_cfg.get("width", 1280)))
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, int(cam_cfg.get("height", 720)))
-    cap.set(cv2.CAP_PROP_AUTOFOCUS, 0)
-    return cap
+    backends = [cv2.CAP_MSMF, cv2.CAP_DSHOW, cv2.CAP_ANY] if sys.platform == "win32" else [cv2.CAP_ANY]
+    for backend in backends:
+        cap = cv2.VideoCapture(cam_id, backend)
+        if not cap.isOpened():
+            cap.release()
+            continue
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+        cap.set(cv2.CAP_PROP_FPS, 30)
+        cap.set(cv2.CAP_PROP_AUTOFOCUS, 0)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)   # always the newest frame (less latency)
+        ok, frame = cap.read()
+        if ok and frame is not None and frame.shape[1] == width and frame.shape[0] == height:
+            return cap
+        cap.release()
+    raise RuntimeError(f"Could not open the USB camera with ID {cam_id} at {width}x{height}.")
 
 
 def build_hsv_mask(hsv_img: np.ndarray, hsv_range: dict) -> np.ndarray:
