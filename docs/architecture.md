@@ -1,4 +1,6 @@
-# Robotic Labyrinth — System Specifications & Interface Contract
+# Robotic Labyrinth — System Architecture & Interface Contract
+
+"PC" refers to the host running `solver/` (a Raspberry Pi or a laptop). "Arduino" refers to the microcontroller running `firmware/`.
 
 ## 1. Coordinate System, Units & Sign Conventions
 
@@ -10,7 +12,7 @@ All modules reading or writing positions and tilt commands must adhere to these 
   - **`+Y` Axis:** Down (`0` to `661 px`).
 - **Actuation Units (`pitch`, `roll`):**
   - **Data type:** `float`, expressed in **real board tilt degrees**.
-  - **Allowed range:** `[-max_tilt_deg, +max_tilt_deg]` (`±15.0°`, defined in `settings.yaml` and `settings.h`).
+  - **Allowed range:** `[-max_tilt_deg, +max_tilt_deg]` (`±15.0°`, defined in `settings.yaml` and `config.h`).
 - **Physical Sign Mapping (Image ↔ Platform):** *(Verify polarity on first hardware power-up)*
   - **X Axis (`roll`):** Moving the marble toward **`+X` (right)** lowers the right side of the board $\rightarrow$ **`roll > 0`**. (Toward `-X` / left $\rightarrow$ `roll < 0`).
   - **Y Axis (`pitch`):** Moving the marble toward **`+Y` (down in image / front)** lowers the front of the board $\rightarrow$ **`pitch < 0`**. (Toward `-Y` / up in image $\rightarrow$ `pitch > 0`).
@@ -44,7 +46,7 @@ The board has a **rectangular outer frame of `222.92 mm × 230.87 mm`** (vertica
 - **Control Loop Frequency:** `30 Hz` (`~33 ms` per cycle).
 - **PC $\rightarrow$ Arduino Frames:**
   - **Tilt command:** `<pitch,roll>\n` (ASCII, 2 decimal places, `<` and `>` delimiters required; e.g., `<4.25,-1.80>\n`).
-  - **Explicit leveling (`INIT` / `FIN_JUEGO`):** `<0.00,0.00>\n`.
+  - **Explicit leveling (`INIT` / `END_GAME`):** `<0.00,0.00>\n`.
 - **Arduino $\rightarrow$ PC Frames:**
   - **Execution ACK:** `K\n` (transmitted immediately after updating servo pulses).
   - **Optional hardware start trigger:** `BTN_START\n` (if a physical start button is wired to the Arduino).
@@ -59,7 +61,7 @@ The board has a **rectangular outer frame of `222.92 mm × 230.87 mm`** (vertica
 
 | State | Entry Trigger | PC Action | Arduino Action |
 | :--- | :--- | :--- | :--- |
-| **`0: INIT`** | Program start (`main.py`). Board **without marble**. | Undistorts lens (`apply_calibration`), detects 4 ArUcos, warps canvas (`640×661`), segments floor/goal, builds `132×128` grid, and displays preview. | Moves servos to `homePosition()` (`0.0°, 0.0°`). |
+| **`0: INIT`** | Program start (`solver/main.py`). Board **without marble**. | Undistorts lens (`apply_calibration`), detects 4 ArUcos, warps canvas (`640×661`), segments floor/goal, builds `132×128` grid, and displays preview. | Moves servos to `homePosition()` (`0.0°, 0.0°`). |
 | **`1: WAIT_START`** | Map validated and marble placed at start. | Updates homography at `30 Hz`, sends `<0.00,0.00>\n` heartbeats, waits for `SPACE` key (or `BTN_START\n`), and verifies `ball_tracker` detects the marble on a free cell (`0`). | Holds `homePosition()` and replies `K\n`. |
 | **`2: PLAYING`** | Marble detected after start trigger. | `30 Hz` loop: `apply_calibration` $\rightarrow$ `compute_homography` + `warp_board` $\rightarrow$ `track_ball` $\rightarrow$ `get_next_target` ($A^*$) $\rightarrow$ `compute_tilt` (PID) $\rightarrow$ sends `<pitch,roll>\n`. | Parses frame $\rightarrow$ `safety_limiter` $\rightarrow$ `stewart.moveSmooth` $\rightarrow$ replies `K\n`. |
 | **`3: END_GAME`** | Marble centroid inside goal tolerance for `≥ 0.5 s` or `ESC` pressed. | Sends `<0.00,0.00>\n`, displays elapsed time, and waits for `R` (return to `WAIT_START` without rebuilding map) or `Q` (quit). | Ramps smoothly to `homePosition()`. |
@@ -72,10 +74,10 @@ Hardcoded magic numbers are prohibited across all modules. All parameters are ce
 
 | File | Write Access | Read Access | Stored Data |
 | :--- | :--- | :--- | :--- |
-| `pc_software/config/settings.yaml` | **Only** offline calibration tools (`calibrate_lens.py` and `colors_tuner.py`) | Loaded once at startup by `main.py` and passed in-memory as `config: dict` to all PC modules | Camera intrinsics & RMS error, ArUco IDs & destination points, 5 HSV thresholds, PID gains, grid parameters, and COM settings |
-| `arduino_firmware/settings.h` | Edited manually prior to flashing | Included by all `.cpp` / `.ino` firmware files | `BAUD_RATE` (`115200`), `MAX_TILT_DEG` (`15.0f`), `MAX_STEP_DEG` (`1.5f`), `WATCHDOG_TIMEOUT_MS` (`250`), and PWM pins |
+| `config/settings.yaml` | **Only** offline calibration tools (`calibrate_lens.py` and `colors_tuner.py`) | Loaded once at startup by `main.py` and passed in-memory as `config: dict` to all PC modules | Camera intrinsics & RMS error, ArUco IDs & destination points, 5 HSV thresholds, PID gains, grid parameters, and serial settings |
+| `firmware/include/config.h` | Edited manually prior to flashing | Included by all firmware `.cpp` files | `BAUD_RATE` (`115200`), `MAX_TILT_DEG` (`15.0f`), `MAX_STEP_DEG` (`1.5f`), `WATCHDOG_TIMEOUT_MS` (`250`), and PWM pins |
 
-### Canonical `pc_software/config/settings.yaml`
+### Canonical `config/settings.yaml`
 
 ```yaml
 camera:
@@ -117,7 +119,7 @@ control:
   pid_y: {kp: 0.08, ki: 0.005, kd: 0.04} # Outputs Pitch
 
 serial:
-  port: "COM3"
+  port: "/dev/ttyACM0"  # e.g. "COM3" on Windows
   baud_rate: 115200
   timeout_comm: 50
 
@@ -127,11 +129,11 @@ serial:
 
 ## 6. Module Interfaces & Function Signatures
 
-### PC Software (`pc_software/`)
+### Solver (`solver/`)
 
-#### Shared Utilities (`pc_software/utils.py`)
+#### Shared Utilities (`solver/utils.py`)
 
-*Cross-cutting helpers imported by `main.py`, `vision/`, `tools/`, and `tests/`. Must not contain domain-specific logic.*
+*Cross-cutting helpers imported by `main.py`, `vision/`, and `tools/`. Must not contain domain-specific logic.*
 
 ```python
 def load_config(settings_path: Path = DEFAULT_SETTINGS_PATH) -> dict:
@@ -141,14 +143,14 @@ def save_config_section(section: str, updates: dict, settings_path: Path = DEFAU
     """Updates a specific top-level section in settings.yaml without overwriting other keys."""
 
 def open_camera(config: dict, camera_id_override: int | None = None) -> cv2.VideoCapture:
-    """Opens the USB camera at 1280x720 with CAP_DSHOW + MJPG codec and autofocus=0."""
+    """Opens the USB camera at 1280x720 with MJPG codec and autofocus=0 (V4L2 on Linux, DirectShow on Windows)."""
 
 def build_hsv_mask(hsv_img: np.ndarray, hsv_range: dict) -> np.ndarray:
     """Returns a binary uint8 mask supporting Hue ranges that wrap around 0/179."""
 
 ```
 
-#### Offline Calibration Tools (`pc_software/tools/`)
+#### Offline Calibration Tools (`tools/`)
 
 *Run prior to gameplay; persist calibrated values directly to `settings.yaml`.*
 
@@ -172,7 +174,7 @@ def save_hsv_ranges(settings_path: str, hsv_ranges: dict) -> None:
 
 ```
 
-#### Static Vision & Homography (`pc_software/vision/`)
+#### Static Vision & Homography (`solver/vision/`)
 
 * **`vision/calibration.py`** — Removes radial lens distortion (`1280×720`), detects the 4 outer rectangular corner ArUco markers (`[0, 1, 2, 3]`) at `30 Hz`, and warps the frame into the `640 × 661 px` top-down canvas. Caches `_LAST_H` in memory as fallback.
 
@@ -188,7 +190,7 @@ def warp_board(frame: np.ndarray, H: np.ndarray, config: dict | None = None) -> 
 
 ```
 
-* **`vision/map_builder.py`** — Runs **once during `STATE 0: INIT**` on an empty board (no marble). Segments walkable white floor (`0`) vs. red inner walls, dark blue outer walls, and masked ArUco corners (`1`), locates the green goal centroid, and dilates obstacles by `wall_inflation_px` (`18 px`).
+* **`vision/map_builder.py`** — Runs **once during `STATE 0: INIT`** on an empty board (no marble). Segments walkable white floor (`0`) vs. red inner walls, dark blue outer walls, and masked ArUco corners (`1`), locates the green goal centroid, and dilates obstacles by `wall_inflation_px` (`18 px`).
 
 ```python
 def build_occupancy_grid(
@@ -204,7 +206,7 @@ def build_occupancy_grid(
 
 ```
 
-#### Dynamic Ball Tracking (`pc_software/vision/ball_tracker.py`)
+#### Dynamic Ball Tracking (`solver/vision/ball_tracker.py`)
 
 *Runs at `30 Hz` during `WAIT_START` and `PLAYING`. Searches exclusively inside `valid_mask` (excluding dark blue outer walls and ArUco markers) using HSV + area/circularity filtering.*
 
@@ -223,7 +225,7 @@ def track_ball(
 
 ```
 
-#### Path Planning (`pc_software/planning/astar.py`)
+#### Path Planning (`solver/planning/astar.py`)
 
 *Computes an 8-connected $A^*$ path (no corner-cutting) through ordered `waypoints_px` to `goal_px`, includes BFS nearest-free-cell recovery if inertia pushes the marble into an inflated cell, and flags replanning when deviation exceeds `replan_threshold_px`.*
 
@@ -246,7 +248,7 @@ def get_next_target(
 
 ```
 
-#### Tilt PID Controller (`pc_software/control/pid.py`)
+#### Tilt PID Controller (`solver/control/pid.py`)
 
 *Runs two decoupled PID loops (`X -> roll`, `Y -> pitch`) obeying the physical sign conventions (`+X -> roll > 0`, `+Y -> pitch < 0`) and clamping outputs to `[-max_tilt_deg, +max_tilt_deg]`.*
 
@@ -265,7 +267,7 @@ def reset_pid() -> None:
 
 ```
 
-#### Non-Blocking UART Bridge (`pc_software/comms/serial_bridge.py`)
+#### Non-Blocking UART Bridge (`solver/comms/serial_bridge.py`)
 
 *Manages asynchronous serial I/O (`timeout=0`), parses incoming `K\n` ACKs or `BTN_START\n` triggers, and transmits `<pitch,roll>\n` using stop-and-wait flow control bounded by `timeout_comm` (`50 ms`).*
 
@@ -284,15 +286,15 @@ class SerialBridge:
 
 ```
 
-#### Orchestration (`pc_software/main.py`)
+#### Orchestration (`solver/main.py`)
 
 * **`main.py`:** Executes the synchronized state machine at `30 Hz` and renders the live telemetry HUD (rectified board, $A^*$ path, marble centroid, lookahead target, and commanded angles).
 
 ---
 
-### Embedded Firmware (`arduino_firmware/`)
+### Embedded Firmware (`firmware/`)
 
-* **`arduino_firmware/serial.h` / `serial.cpp**` — Non-blocking byte-by-byte state machine parser for `<pitch,roll>\n` and `K\n` ACK emitter.
+* **`firmware/include/uart_link.h` / `firmware/src/uart_link.cpp`** — Non-blocking byte-by-byte state machine parser for `<pitch,roll>\n` and `K\n` ACK emitter.
 
 ```cpp
 void serialInit(long baudRate);
@@ -301,7 +303,7 @@ void serialSendAck();                           // Transmits "K\n"
 
 ```
 
-* **`arduino_firmware/stewart.h` / `stewart.cpp**` — Linearly mixes real `(pitch, roll)` degrees into 6 microsecond servo pulses (`writeMicroseconds`).
+* **`firmware/include/stewart.h` / `firmware/src/stewart.cpp`** — Linearly mixes real `(pitch, roll)` degrees into 6 microsecond servo pulses (`writeMicroseconds`).
 
 ```cpp
 class Stewart {
@@ -313,5 +315,4 @@ class Stewart {
 
 ```
 
-* **`arduino_firmware/main.ino`** — Orchestrates the real-time loop: initializes `Stewart` at `homePosition()`, reads `serialReadTilt()`, filters commands through `safetyLimiterUpdate()`, actuates `moveSmooth()`, replies `serialSendAck()`, and enforces the **`250 ms` failsafe watchdog** (ramping smoothly back to `(0.0, 0.0)` if PC frames stop arriving).
-
+* **`firmware/src/main.cpp`** — Orchestrates the real-time loop: initializes `Stewart` at `homePosition()`, reads `serialReadTilt()`, filters commands through `safetyLimiterUpdate()`, actuates `moveSmooth()`, replies `serialSendAck()`, and enforces the **`250 ms` failsafe watchdog** (ramping smoothly back to `(0.0, 0.0)` if PC frames stop arriving).
