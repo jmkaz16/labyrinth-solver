@@ -90,6 +90,7 @@ class HomographyTestCase(unittest.TestCase):
 
     def setUp(self):
         self.cfg = load_config()
+        self.cfg["homography"]["corner_rotation"] = 0   # synthetic camera is not rotated
         self.canvas = make_canvas(self.cfg)
         hg.reset_homography()
 

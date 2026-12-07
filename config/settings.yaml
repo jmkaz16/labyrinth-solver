@@ -28,6 +28,7 @@ board:
   ball_radius_px: 22
   wall_inflation_px: 22
   wall_thickness_mm: 5.0
+  aruco_mask: false        # board without ArUco markers: do not mask the frame corners
   aruco_ids:
   - 0
   - 1
@@ -51,7 +52,7 @@ board:
 homography:
   search_window_px: 40      # tracking window around each corner (camera px)
   min_blob_ratio: 0.05      # red blobs smaller than this fraction of the largest are ignored
-  corner_rotation: 0        # 0-3: shift if the camera is mounted rotated
+  corner_rotation: 2        # 0-3: 0 = single exit gap at the image top, 2 = exit gap at the image bottom
 hsv_ranges:
   floor_white:
     h_min: 0
