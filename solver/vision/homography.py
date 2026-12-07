@@ -17,10 +17,12 @@ How H is found:
      red mask (hsv_ranges.wall_inner_red) -> small opening -> connected
      components, dropping blobs smaller than homography.min_blob_ratio of the
      largest one (the red frame is split by the entrance/exit gaps, so all
-     big pieces are kept) -> convex hull of all of them -> approxPolyDP to 4
-     vertices -> clockwise order starting at the corner closest to the image
-     top-left, then rotated by homography.corner_rotation (0-3) in case the
-     camera is mounted rotated.
+     big pieces are kept), plus small pieces (>= SMALL_BLOB_RATIO) close to them (glare can
+     break a wall into small pieces) -> convex hull of all of them -> each corner is the hull point
+     furthest along its diagonal (min x+y = image top-left, max x-y = top-right, ...), so a
+     piece of red frame missing by glare only moves a corner a little and step 3 fixes it.
+     Clockwise from the image top-left, then shifted by homography.corner_rotation (0-3)
+     in case the camera is mounted rotated.
   2. Tracking (camera on a tripod, the board tilts and moves in the image):
      each corner is searched only inside a window of homography.search_window_px
      around its last position; the corner is the mean of the 5 red pixels that
@@ -41,7 +43,9 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from utils import DEFAULT_SETTINGS_PATH, build_hsv_mask, load_config  # noqa: E402
 
-APPROX_EPS = (0.01, 0.02, 0.03, 0.05)   # approxPolyDP tolerance, as a fraction of the hull perimeter
+MIN_QUAD_AREA_RATIO = 0.5               # corner quadrilateral must cover this much of the red hull
+SMALL_BLOB_RATIO = 0.01                 # smaller red pieces are kept if they are close to the big ones
+SMALL_BLOB_MAX_DIST = 0.2               # ... closer than this * sqrt(hull area) to the big pieces
 EXTREME_PIXELS = 5                      # red pixels averaged to place a tracked corner
 MIN_WINDOW_PIXELS = 20                  # fewer red pixels than this in a window = corner lost
 EDGE_SAMPLES = 60                       # points per side for the edge refinement
@@ -71,33 +75,32 @@ def _red_mask(frame: np.ndarray, config: dict) -> np.ndarray:
     return cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
 
 
-def _order_clockwise(pts: np.ndarray, rotation: int) -> np.ndarray:
-    """Clockwise order (angle around the centre), starting at the point closest to the image
-    top-left, then shifted by `rotation` positions."""
-    pts = np.asarray(pts, dtype=np.float32)
-    centre = pts.mean(axis=0)
-    pts = pts[np.argsort(np.arctan2(pts[:, 1] - centre[1], pts[:, 0] - centre[0]))]
-    start = int(np.argmin(pts[:, 0] + pts[:, 1]))
-    return np.roll(pts, -(start + rotation), axis=0)
-
-
 def find_red_corners(frame: np.ndarray, config: dict) -> np.ndarray | None:
     """Full-image search of the 4 outer corners of the red maze rectangle.
     Returns a (4, 2) float32 array ordered like board.red_corner_dst_px, or None."""
     hcfg = config["homography"]
     mask = _red_mask(frame, config)
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    n, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
     if n < 2:
         return None
     areas = stats[1:, cv2.CC_STAT_AREA]
     big = 1 + np.flatnonzero(areas >= float(hcfg["min_blob_ratio"]) * areas.max())
     ys, xs = np.nonzero(np.isin(labels, big))
     hull = cv2.convexHull(np.column_stack([xs, ys]).astype(np.int32))
-    for eps in APPROX_EPS:
-        poly = cv2.approxPolyDP(hull, eps * cv2.arcLength(hull, True), True)
-        if len(poly) == 4:
-            return _order_clockwise(poly.reshape(4, 2), int(hcfg["corner_rotation"]))
-    return None
+    small = 1 + np.flatnonzero((areas >= SMALL_BLOB_RATIO * areas.max()) &
+                               (areas < float(hcfg["min_blob_ratio"]) * areas.max()))
+    max_dist = SMALL_BLOB_MAX_DIST * np.sqrt(cv2.contourArea(hull))
+    near = [i for i in small
+            if cv2.pointPolygonTest(hull, tuple(float(v) for v in centroids[i]), True) > -max_dist]
+    if near:
+        ys, xs = np.nonzero(np.isin(labels, np.r_[big, near]))
+        hull = cv2.convexHull(np.column_stack([xs, ys]).astype(np.int32))
+    h = hull.reshape(-1, 2).astype(np.float64)
+    s, d = h[:, 0] + h[:, 1], h[:, 0] - h[:, 1]
+    quad = np.float32([h[np.argmin(s)], h[np.argmax(d)], h[np.argmax(s)], h[np.argmin(d)]])  # TL TR BR BL
+    if len({tuple(p) for p in quad}) < 4 or             cv2.contourArea(quad) < MIN_QUAD_AREA_RATIO * cv2.contourArea(hull):
+        return None
+    return np.roll(quad, -int(hcfg["corner_rotation"]), axis=0)
 
 
 def _track_corner(mask: np.ndarray, corners: np.ndarray, i: int, window: int) -> np.ndarray | None:

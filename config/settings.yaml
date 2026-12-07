@@ -137,3 +137,22 @@ serial:
   baud_rate: 115200
   timeout_comm: 50
   units_per_deg: 10.0
+doors:
+  positions_px:
+  - - 130
+    - 83
+  - - 345
+    - 83
+  - - 548
+    - 83
+  - - 355
+    - 578
+  match_px: 30
+  snap_px: 45
+  dwell_s: 1.0
+  diff_threshold: 20.0
+  lightness_weight: 0.2
+  shadow_spread: 0.15
+  min_hand_area_px: 1500
+  entry_max_px: 40
+  reference_frames: 10
