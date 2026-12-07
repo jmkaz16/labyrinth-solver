@@ -28,6 +28,7 @@ board:
   ball_radius_px: 22
   wall_inflation_px: 20
   return_inflation_px: 18
+  return_floor_v_min: 80 
   wall_thickness_mm: 5.0
   aruco_mask: false
   aruco_ids:
