@@ -2,10 +2,10 @@
 Machine").
 
     python solver/main.py                     # mode from settings.yaml (game.mode)
-    python solver/main.py --mode select       # point at entrance, exit and new entrance
+    python solver/main.py --mode select       # point at the entrance and the exit
     python solver/main.py --mode tour         # fixed tour a -> d -> b -> d -> c -> d -> a
     python solver/main.py --dry-run           # no Arduino: commands are only shown
-    python solver/main.py --doors a,d,c       # select mode without pointing (testing)
+    python solver/main.py --doors b,d         # select mode without pointing (testing)
     python solver/main.py --guide             # run the board placement guide first
 
 The board is assumed to be already placed and aligned when main.py starts. To place it, run the
@@ -13,20 +13,26 @@ tool first: python solver/vision/board_guide.py (or main.py --guide).
 
 GAME MODES (game.mode)
   Doors: a, b, c at the front (canvas top, left to right) and d at the back (canvas bottom).
-  A route is a list of doors. Its legs alternate MAZE (through the red maze, map_builder
-  build_occupancy_grid) and RETURN (along the outer lane, build_return_grid):
-    select  the user points at 3 doors (vision/door_selector.py): ENTRANCE, EXIT, NEW ENTRANCE
-            -> legs ENTRANCE -> EXIT (maze) and EXIT -> NEW ENTRANCE (return).
-    tour    the fixed route game.tour, by default a, d, b, d, c, d, a
-            -> a->d maze, d->b return, b->d maze, d->c return, c->d maze, d->a return.
+  Legs are MAZE (through the red maze, map_builder build_occupancy_grid) or RETURN (along the
+  outer lane, build_return_grid):
+    select  the user points at 2 doors (vision/door_selector.py): ENTRANCE and EXIT.
+            The marble can be anywhere: if it is not at the ENTRANCE, a first "approach" leg
+            takes it there from where it is (along the return lane, or through the maze if it
+            is inside the maze away from the doors). Then ENTRANCE -> EXIT (maze). The game ends
+            at the EXIT; R points at a new entrance and exit and the marble goes from that exit
+            to the new entrance first.
+    tour    the fixed route game.tour, by default a, d, b, d, c, d, a, legs alternating
+            a->d maze, d->b return, b->d maze, d->c return, c->d maze, d->a return.
+            The marble has to be placed at the first door.
 
 STATES (PC side; the Arduino only knows if it is streaming, see firmware/src/main.cpp)
   INIT        camera + serial, platform level <0,0>, rectified image of the EMPTY board
               (no marble, SPACE) -> maze grid, return grid and the 4 doors.
   SELECT      route: pointing (select) or game.tour (tour). Every leg is planned with A*;
               if one has no path the route is rejected (FR-4.004) and SELECT starts again.
-  WAIT_START  level heartbeats <0,0>; the marble must be seen at the first door
-              (FR-1.002); SPACE (or BTN_START from the Arduino) starts.
+  WAIT_START  level heartbeats <0,0>. tour: the marble must be seen at the first door
+              (FR-1.002). select: the marble must be seen anywhere (approach leg if needed).
+              SPACE (or BTN_START from the Arduino) starts.
   PLAYING     maze leg. 30 Hz: homography -> warp -> track_ball -> get_next_target ->
               compute_tilt -> send_tilt. Replans when the marble leaves the path.
   RETURN      return leg, same loop on the return grid.
@@ -174,8 +180,9 @@ class Leg:
 
 
 def build_route(labels: list[str], maps: dict) -> list[Leg]:
-    """Legs between consecutive doors, alternating maze / return, each one planned with A*.
-    Raises RouteError if a door is unknown, two consecutive doors are equal or a leg has no path."""
+    """Legs between consecutive doors, alternating maze / return (the first one maze), each one
+    planned with A*. Raises RouteError if a door is unknown, two consecutive doors are equal or a
+    leg has no path."""
     labels = [str(x).strip().lower() for x in labels]
     if len(labels) < 2:
         raise RouteError("a route needs at least 2 doors")
@@ -193,6 +200,25 @@ def build_route(labels: list[str], maps: dict) -> list[Leg]:
             raise RouteError(f"leg {i + 1} {leg.name}: no path")
         legs.append(leg)
     return legs
+
+
+def approach_leg(pos, goal: str, maps: dict, config: dict) -> Leg | None:
+    """Leg from the marble position to door `goal`, or None if the marble is already there.
+    Along the return lane, unless the marble is inside the maze and away from every door
+    (then through the maze). Raises RouteError if there is no path."""
+    gc, doors = game_cfg(config), maps["doors"]
+    gx, gy = doors[goal]
+    if np.hypot(pos[0] - gx, pos[1] - gy) <= float(gc["start_tolerance_px"]):
+        return None
+    x0, y0, x1, y1 = maps["maze_box"]
+    in_maze = x0 < pos[0] < x1 and y0 < pos[1] < y1
+    near_door = min(np.hypot(pos[0] - x, pos[1] - y) for x, y in doors.values()) <= float(gc["door_radius_px"])
+    kind = MAZE if in_maze and not near_door else BACK
+    leg = Leg(0, kind, "here", goal, (int(pos[0]), int(pos[1])), doors[goal])
+    leg.path = plan(maps["grid"][kind], pos, leg.goal_px)
+    if not leg.path:
+        raise RouteError(f"no path from the marble to door {goal} ({kind})")
+    return leg
 
 
 # =============================================================================================
@@ -295,8 +321,11 @@ class Game:
         self.bridge.send_tilt(0.0, 0.0)
 
     def set_route(self, labels: list[str], t: float = 0.0) -> bool:
-        """SELECT -> WAIT_START if the route is valid; stays in SELECT otherwise."""
+        """SELECT -> WAIT_START if the route is valid; stays in SELECT otherwise.
+        select mode: labels = [entrance, exit]."""
         try:
+            if self.mode == "select" and len(labels) != 2:
+                raise RouteError(f"select mode needs 2 doors (entrance, exit), got {labels}")
             self.legs = build_route(labels, self.maps)
         except RouteError as e:
             self.message = f"route rejected: {e}"
@@ -345,6 +374,9 @@ class Game:
                      pitch=self.command[0], roll=self.command[1])
 
     def _wait_start(self, t, start_pressed, key):
+        if self.mode == "select":
+            self._wait_start_anywhere(t, start_pressed, key)
+            return
         self.level()
         found, pos, _ = self.ball
         start = self.legs[0]
@@ -361,6 +393,30 @@ class Game:
         elif start_pressed and on_start:
             self.leg_i = 0
             self._start_leg(t)
+
+    def _wait_start_anywhere(self, t, start_pressed, key):
+        """select mode: the marble can be anywhere; it goes to the entrance first if needed."""
+        self.level()
+        found, pos, _ = self.ball
+        entrance = self.legs[-1].start
+        self.message = (f"SPACE to start: door {entrance} -> door {self.legs[-1].goal}" if found
+                        else "place the marble on the board")
+        if key == KEY_ESC:
+            self.goto(END_GAME, t, "cancelled")
+            return
+        if not (start_pressed and found):
+            return
+        try:
+            leg = approach_leg(pos, entrance, self.maps, self.cfg)
+        except RouteError as e:
+            self.message = str(e)
+            self.log.event(t, self.state, self.message)
+            return
+        self.legs = ([leg] if leg else []) + [self.legs[-1]]
+        for i, lg in enumerate(self.legs):
+            lg.index = i
+        self.leg_i = 0
+        self._start_leg(t)
 
     def _start_leg(self, t):
         """Starts the current leg, planned from where the marble is now (if it is seen)."""
@@ -438,7 +494,7 @@ class Game:
     def _summary(self) -> str:
         done = [lg for lg in self.legs if lg.t_end is not None]
         return (f"{len(done)}/{len(self.legs)} legs  " +
-                "  ".join(f"{lg.start}{lg.goal} {lg.t_end - lg.t_start:.1f}s" for lg in done) +
+                "  ".join(f"{lg.start}->{lg.goal} {lg.t_end - lg.t_start:.1f}s" for lg in done) +
                 "   R again, Q quit")
 
     def _end_game(self, t, key):
@@ -517,6 +573,7 @@ def run_guide(cam: Camera, config: dict) -> bool:
 
 def wait_empty_board(cam: Camera, window: str) -> bool:
     """INIT: the maps need the board WITHOUT marble and hands. SPACE when it is empty."""
+    first = True
     while True:
         canvas = cam.canvas()
         img = canvas.copy() if canvas is not None else np.zeros((661, 640, 3), np.uint8)
@@ -524,6 +581,10 @@ def wait_empty_board(cam: Camera, window: str) -> bool:
                 if canvas is not None else "Board not found")
         cv2.putText(img, text, (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 2)
         cv2.imshow(window, img)
+        if first:                                     # in front of the terminal
+            cv2.setWindowProperty(window, cv2.WND_PROP_TOPMOST, 1)
+            print("INIT: remove the marble and hands, then SPACE in the 'labyrinth solver' window")
+            first = False
         key = cv2.waitKey(1) & 0xFF
         if key in (ord("q"), KEY_ESC):
             return False
@@ -540,7 +601,7 @@ def select_route(game: Game, cam: Camera, fixed: list[str] | None) -> bool:
             labels = list(game.gc["tour"])
         else:
             game.level()
-            sel = ds.run_door_selection(cam.cap, game.cfg, n=3)
+            sel = ds.run_door_selection(cam.cap, game.cfg, n=2)
             if sel is None:
                 return False
             labels = sel.labels

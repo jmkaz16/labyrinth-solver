@@ -129,7 +129,7 @@ class TestRoutes(GameTestCase):
         with self.assertRaises(RouteError):
             build_route(["a", "d"], maps)
         game = Game(self.cfg, "select", self.bridge, maps)
-        self.assertFalse(game.set_route(["a", "d", "c"]))
+        self.assertFalse(game.set_route(["a", "d"]))
         self.assertEqual(game.state, SELECT)
         self.assertIn("rejected", game.message)
 
@@ -186,15 +186,57 @@ class TestPlay(GameTestCase):
             self.assertGreater(len(rows), 100)
             self.assertTrue(any("route done" in r["event"] for r in rows))
 
-    def test_select_game_and_play_again(self):
-        game = self.new_game("select")
-        self.start(game, ["c", "d", "b"])
+    def play_to_the_end(self, game):
         while game.state in (PLAYING, RETURN):
             self.follow_leg(game)
+
+    def test_select_needs_entrance_and_exit_only(self):
+        game = self.new_game("select")
+        self.assertFalse(game.set_route(["a", "d", "c"]))
+        self.assertEqual(game.state, SELECT)
+        self.assertTrue(game.set_route(["a", "d"]))
+        self.assertEqual([lg.kind for lg in game.legs], [MAZE])
+
+    def test_select_ends_at_the_exit_and_points_again(self):
+        game = self.new_game("select")
+        self.start(game, ["c", "d"])                             # marble at the entrance
+        self.assertEqual(len(game.legs), 1)                      # no approach leg
+        self.play_to_the_end(game)
+        self.assertEqual(game.state, END_GAME)
+        self.assertIn("1/1 legs", game.message)
+        self.step(game, self.maps["doors"]["d"], key=ord("r"))
+        self.assertEqual(game.state, SELECT)                     # select mode: point again
+
+    def test_select_goes_from_the_old_exit_to_the_new_entrance(self):
+        game = self.new_game("select")
+        d = self.maps["doors"]["d"]
+        game.set_route(["b", "d"])
+        self.step(game, d, frames=3)                             # marble still at the old exit
+        self.step(game, d, key=KEY_SPACE)
+        self.assertEqual([(lg.start, lg.goal, lg.kind) for lg in game.legs],
+                         [("here", "b", BACK), ("b", "d", MAZE)])
+        self.assertEqual(game.state, RETURN)
+        self.play_to_the_end(game)
         self.assertEqual(game.state, END_GAME)
         self.assertIn("2/2 legs", game.message)
-        self.step(game, self.maps["doors"]["b"], key=ord("r"))
-        self.assertEqual(game.state, SELECT)                     # select mode: point again
+
+    def test_select_from_inside_the_maze_goes_through_the_maze(self):
+        game = self.new_game("select")
+        game.set_route(["a", "d"])
+        p = next(q for q in build_route(["b", "d"], self.maps)[0].path
+                 if min(np.hypot(q[0] - x, q[1] - y) for x, y in self.maps["doors"].values()) > 80)
+        self.step(game, p, frames=3)
+        self.step(game, p, key=KEY_SPACE)
+        self.assertEqual(game.legs[0].kind, MAZE)
+        self.assertEqual(game.legs[0].goal, "a")
+        self.assertEqual(game.state, PLAYING)
+
+    def test_select_needs_to_see_the_marble(self):
+        game = self.new_game("select")
+        game.set_route(["a", "d"])
+        self.step(game, None, key=KEY_SPACE)
+        self.assertEqual(game.state, WAIT_START)
+        self.assertIn("place the marble", game.message)
 
     def test_tour_play_again_goes_to_wait_start(self):
         game = self.new_game("tour")
