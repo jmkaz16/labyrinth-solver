@@ -28,7 +28,7 @@ board:
   ball_radius_px: 22
   wall_inflation_px: 22
   wall_thickness_mm: 5.0
-  aruco_mask: false        # board without ArUco markers: do not mask the frame corners
+  aruco_mask: false
   aruco_ids:
   - 0
   - 1
@@ -43,21 +43,24 @@ board:
     - 641
   - - 20
     - 641
-  # Outer corners of the red maze rectangle on the canvas, clockwise from top-left. From the STL
-  # turned 180 deg: canvas TOP = FRONT of the platform = side with the 3 entrances,
-  # canvas bottom = side with the single exit gap (the servo code uses the same front).
   red_corner_dst_px:
-  - [79.2, 78.5]
-  - [620.0, 78.5]
-  - [620.0, 581.8]
-  - [79.2, 581.8]
+  - - 79.2
+    - 78.5
+  - - 620.0
+    - 78.5
+  - - 620.0
+    - 581.8
+  - - 79.2
+    - 581.8
 homography:
-  search_window_px: 40      # tracking window around each corner (camera px)
-  min_blob_ratio: 0.05      # red blobs smaller than this fraction of the largest are ignored
-  corner_rotation: 0        # 0-3: 0 = the 3 entrances (front) at the image top; 2 = at the image bottom
-  guide_px_per_mm: 2.5      # board_guide: target size of the board in the camera image
-  guide_center_px: [640, 360]  # board_guide: where the board centre should be (camera px)
-  guide_tolerance_px: 20    # board_guide: max corner error to accept the placement
+  search_window_px: 40
+  min_blob_ratio: 0.05
+  corner_rotation: 0
+  guide_px_per_mm: 2.5
+  guide_center_px:
+  - 640
+  - 360
+  guide_tolerance_px: 20
 hsv_ranges:
   floor_white:
     h_min: 0
@@ -94,6 +97,24 @@ hsv_ranges:
     h_max: 130
     s_max: 255
     v_max: 180
+  ball_green:
+    h_min: 66
+    s_min: 66
+    v_min: 168
+    h_max: 85
+    s_max: 255
+    v_max: 255
+tracker:
+  radius_tolerance: 0.25
+  min_hull_fill: 0.55
+  min_area_ratio: 0.15
+  max_jump_px: 120
+  max_lost_frames: 10
+  alpha: 0.7
+  beta: 0.25
+  parallax_correction: true
+  wall_height_mm: 20.0
+  ball_diameter_mm: 16.0
 planning:
   waypoints_px: []
   replan_threshold_px: 25.0

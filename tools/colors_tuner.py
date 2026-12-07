@@ -70,6 +70,7 @@ def main():
     print("  [F] -> Suelo blanco (floor_white)")
     print("  [M] -> Canica oscura (ball_dark)")
     print("  [O] -> Meta verde (goal_green)")
+    print("  [B] -> Canica verde (ball_green)")
     print("  [R] -> Paredes interiores rojas A* (wall_inner_red)")
     print("  [U] -> Paredes exteriores azul oscuro (wall_outer_blue)")
     print("  [G] -> GUARDAR en settings.yaml | [ESC/Q] -> Salir\n")
@@ -92,7 +93,7 @@ def main():
 
             lines = [
                 f"[F] Suelo: {'OK' if 'floor_white' in samples else '--'} | [M] Bola: {'OK' if 'ball_dark' in samples else '--'} | [O] Meta: {'OK' if 'goal_green' in samples else '--'}",
-                f"[R] Pared Roja: {'OK' if 'wall_inner_red' in samples else '--'} | [U] Pared Azul: {'OK' if 'wall_outer_blue' in samples else '--'}",
+                f"[R] Pared Roja: {'OK' if 'wall_inner_red' in samples else '--'} | [U] Pared Azul: {'OK' if 'wall_outer_blue' in samples else '--'} | [B] Canica verde: {'OK' if 'ball_green' in samples else '--'}",
                 f"Vista: {preview_key or 'NINGUNA'} | [G] Guardar | [ESC] Salir",
             ]
             for idx, txt in enumerate(lines):
@@ -129,6 +130,14 @@ def main():
                     x, y, w, h = box
                     samples["goal_green"] = compute_hsv_stats(hsv[y:y+h, x:x+w])["range"]
                     preview_key = "goal_green"
+            elif key == ord("b"):
+                box = select_box("Select the green marble (inside, no highlight)", frame)
+                if box:
+                    x, y, w, h = box
+                    rng = compute_hsv_stats(hsv[y:y+h, x:x+w], margin_h=8, margin_sv=40)["range"]
+                    rng.update({"s_max": 255, "v_max": 255})
+                    samples["ball_green"] = rng
+                    preview_key = "ball_green"
             elif key == ord("r"):
                 box = select_box("Selecciona pared interior roja", frame)
                 if box:

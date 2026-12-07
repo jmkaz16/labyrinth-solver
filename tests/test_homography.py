@@ -156,6 +156,21 @@ class TestTracking(HomographyTestCase):
         self.assertEqual(hg.get_status(), "held")
         np.testing.assert_array_equal(H1, H2)
 
+    def test_hand_over_a_corner_while_tracking(self):
+        img, H_true = camera_view(self.canvas, BASE_QUAD)
+        hg.compute_homography(img, self.cfg)
+        for box in [(330, 40, 470, 200), (820, 560, 1000, 720)]:          # TL and BR corners hidden
+            hand = img.copy()
+            cv2.rectangle(hand, box[:2], box[2:], (150, 180, 220), -1)
+            hg.compute_homography(hand, self.cfg)
+            self.assertCornersClose(hg.get_last_corners(), true_corners(self.cfg, H_true))
+
+    def test_hand_over_a_corner_at_start(self):
+        img, H_true = camera_view(self.canvas, BASE_QUAD)
+        cv2.rectangle(img, (300, 20), (520, 240), (150, 180, 220), -1)
+        hg.compute_homography(img, self.cfg)
+        self.assertCornersClose(hg.get_last_corners(), true_corners(self.cfg, H_true))
+
     def test_big_jump_recovers_with_full_search(self):
         img, _ = camera_view(self.canvas, BASE_QUAD)
         hg.compute_homography(img, self.cfg)

@@ -27,6 +27,10 @@ How H is found:
      lie furthest from the board centre in that corner's direction. If a corner
      is missing, a full search is done and each new corner is matched to the
      nearest previous one. If that also fails, the last H is returned.
+  3. Edge refinement (always, after 1 or 2): along each side of the quadrilateral, the
+     outermost red pixel is searched across the side at EDGE_SAMPLES points; a robust line is
+     fitted to each side and each corner is the crossing of its two lines. A corner hidden by
+     a hand, or a door gap, only removes some samples, so the corner is still right.
 """
 from pathlib import Path
 import sys
@@ -40,6 +44,9 @@ from utils import DEFAULT_SETTINGS_PATH, build_hsv_mask, load_config  # noqa: E4
 APPROX_EPS = (0.01, 0.02, 0.03, 0.05)   # approxPolyDP tolerance, as a fraction of the hull perimeter
 EXTREME_PIXELS = 5                      # red pixels averaged to place a tracked corner
 MIN_WINDOW_PIXELS = 20                  # fewer red pixels than this in a window = corner lost
+EDGE_SAMPLES = 60                       # points per side for the edge refinement
+EDGE_SEARCH_PX = 15                     # search distance across the side (camera px)
+MIN_EDGE_POINTS = 12                    # fewer points on a side = no refinement for this frame
 
 LAST_H: np.ndarray | None = None
 _last_corners: np.ndarray | None = None
@@ -110,6 +117,55 @@ def _track_corner(mask: np.ndarray, corners: np.ndarray, i: int, window: int) ->
     return np.float32([xs[furthest].mean() + x0, ys[furthest].mean() + y0])
 
 
+def _side_points(mask: np.ndarray, a: np.ndarray, b: np.ndarray, centre: np.ndarray) -> np.ndarray:
+    """Outer edge points of the red frame along side a-b: at each sample, the outermost red
+    pixel within EDGE_SEARCH_PX across the side."""
+    h, w = mask.shape
+    d = b - a
+    length = float(np.linalg.norm(d))
+    if length < 1:
+        return np.empty((0, 2), dtype=np.float32)
+    u = d / length
+    n = np.array([-u[1], u[0]])
+    if np.dot(n, (a + b) / 2 - centre) < 0:             # normal pointing out of the board
+        n = -n
+    offs = np.arange(-EDGE_SEARCH_PX, EDGE_SEARCH_PX + 1)
+    base = a + np.outer(np.linspace(0.08, 0.92, EDGE_SAMPLES), d)   # away from the corners
+    q = np.rint(base[:, None, :] + offs[None, :, None] * n).astype(int)  # (samples, offsets, 2)
+    ok = (q[..., 0] >= 0) & (q[..., 0] < w) & (q[..., 1] >= 0) & (q[..., 1] < h)
+    red = np.zeros(ok.shape, dtype=bool)
+    red[ok] = mask[q[..., 1][ok], q[..., 0][ok]] > 0
+    has = red.any(axis=1)
+    last = red.shape[1] - 1 - np.argmax(red[:, ::-1], axis=1)       # outermost red offset
+    pts = base[has] + offs[last[has], None] * n
+    return pts.astype(np.float32).reshape(-1, 2)
+
+
+def refine_corners(mask: np.ndarray, corners: np.ndarray, iterations: int = 3) -> np.ndarray:
+    """Corners as crossings of robust lines fitted to the outer edges of the red frame.
+    Returns the input corners if a side has too few edge points."""
+    c = np.asarray(corners, dtype=np.float64)
+    for _ in range(iterations):
+        centre = c.mean(axis=0)
+        lines = []
+        for i in range(4):
+            pts = _side_points(mask, c[i], c[(i + 1) % 4], centre)
+            if len(pts) < MIN_EDGE_POINTS:
+                return np.asarray(corners, dtype=np.float32)
+            vx, vy, x0, y0 = cv2.fitLine(pts, cv2.DIST_HUBER, 0, 0.01, 0.01).ravel()
+            lines.append((np.array([x0, y0]), np.array([vx, vy])))
+        new = []
+        for i in range(4):                              # corner i = side i-1 x side i
+            (p1, d1), (p2, d2) = lines[i - 1], lines[i]
+            A = np.column_stack([d1, -d2])
+            if abs(np.linalg.det(A)) < 1e-6:
+                return np.asarray(corners, dtype=np.float32)
+            s1, _ = np.linalg.solve(A, p2 - p1)
+            new.append(p1 + s1 * d1)
+        c = np.array(new)
+    return c.astype(np.float32)
+
+
 # --------------------------------------------------------------------------- API
 def reset_homography() -> None:
     """Forgets the tracked corners and the last H (next call does a full search)."""
@@ -144,6 +200,7 @@ def compute_homography(frame: np.ndarray, config: dict) -> np.ndarray:
             status = "tracked"
 
     if corners is None:
+        mask = None
         found = find_red_corners(frame, config)
         if found is not None and _last_corners is not None:
             # keep the same corner identity as before (nearest previous corner)
@@ -151,6 +208,8 @@ def compute_homography(frame: np.ndarray, config: dict) -> np.ndarray:
         corners = found
         status = "full"
 
+    if corners is not None:
+        corners = refine_corners(mask if mask is not None else _red_mask(frame, config), corners)
     if corners is not None and len({tuple(np.round(c, 1)) for c in corners}) == 4:
         _last_corners = corners
         _status = status
