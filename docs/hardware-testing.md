@@ -8,9 +8,9 @@ What is being tested (all on the `devel` branch):
 
 | Piece | File |
 | --- | --- |
-| Firmware (PCA9685, moves, state machine, watchdog) | `arduino_firmware/` |
-| PC <-> Arduino bridge | `pc_software/comms/serial_bridge.py` |
-| PID controller (no hardware test yet: it needs the ball tracker) | `pc_software/control/pid.py` |
+| Firmware (PCA9685, moves, state machine, watchdog) | `firmware/` |
+| PC <-> Arduino bridge | `solver/comms/serial_bridge.py` |
+| PID controller (no hardware test yet: it needs the ball tracker) | `solver/control/pid.py` |
 
 Write every value you measure in the **results sheet** at the end of this file.
 
@@ -105,7 +105,7 @@ program at a time.
 
 ## 4. Unit tests (no hardware)
 
-From `pc_software/`:
+From `tests/`:
 ```
 python -m unittest tests.test_pid tests.test_serial_bridge tests.test_units_per_deg tests.test_serial_link -v
 ```
