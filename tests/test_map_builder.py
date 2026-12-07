@@ -60,7 +60,7 @@ try:                                   # repo: solver/vision/homography.py
     from vision.homography import apply_calibration, compute_homography, warp_board as warp_aruco  # noqa: E402
 except ImportError:                    # flat copy without homography.py
     apply_calibration = compute_homography = warp_aruco = None
-from vision.map_builder_2 import (build_occupancy_grid, build_return_grid, find_openings,  # noqa: E402
+from vision.map_builder import (build_occupancy_grid, build_return_grid, find_openings,  # noqa: E402
                                 _segment, _maze_box, _wall_band_px)
 
 OUTPUT_DIR = Path(__file__).resolve().parent / "output"
