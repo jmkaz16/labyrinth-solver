@@ -1,0 +1,19 @@
+# Starts the GUI when the Raspberry Pi is switched on (docs/raspberry-pi.md).
+# Change User and the three paths if the repository is not in /home/pi/labyrinth-solver.
+[Unit]
+Description=Labyrinth solver GUI
+After=network.target
+
+[Service]
+User=pi
+SupplementaryGroups=dialout video
+WorkingDirectory=/home/pi/labyrinth-solver
+ExecStart=/home/pi/labyrinth-solver/.venv/bin/python /home/pi/labyrinth-solver/solver/gui.py --host 0.0.0.0
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=3
+# the program levels the platform before it ends
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

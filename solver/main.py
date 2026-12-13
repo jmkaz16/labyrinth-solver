@@ -72,6 +72,7 @@ import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from display import can_show_windows  # noqa: E402
 from utils import load_config, open_camera  # noqa: E402
 from vision import homography as hg  # noqa: E402
 from vision import ball_tracker as bt  # noqa: E402
@@ -759,7 +760,11 @@ def main() -> int:
     parser.add_argument("--guide", action="store_true", help="run the board placement guide first")
     parser.add_argument("--max-tilt", type=float, default=None,
                         help="cap control.max_tilt_deg (deg) for this run, e.g. 3 for a first test")
-    return run(parser.parse_args())
+    args = parser.parse_args()
+    if not can_show_windows():
+        print("main.py needs a screen. Without one use the web interface:  python solver/gui.py --host 0.0.0.0")
+        return 1
+    return run(args)
 
 
 if __name__ == "__main__":

@@ -68,6 +68,8 @@ function job(j) {
     html($(`#out-${t.id}`), `${j.running && t.id === "unit" ? `<div class="progress"><i style="width:${Math.min(98, n / 2.3)}%"></i></div>` : ""}<b>${verdict}</b>${j.failed || t.id === "serial" ? `<pre>${esc(j.tail.join("\n"))}</pre>` : ""}`);
   }
   $$("#tools button").forEach((b) => html(b, (j?.running && j.name === b.dataset.job ? "Close " : "") + TOOLS.find((t) => t[0] === b.dataset.job)[1]));
+  const off = !live.slow.windows;
+  $$("#tools button").forEach((b) => { b.disabled = off; }); $("#tools-off").hidden = !off;
 }
 
 // ---------------------------------------------------------------- settings

@@ -18,6 +18,7 @@ COMMANDS = {                                    # name -> (arguments, needs the 
     "fingers": (["tests/test_door_selector.py", "--live"], False),
     "tracker": (["tests/test_ball_tracker.py", "--live"], False),
 }
+WINDOWED = ("colors", "lens", "fingers", "tracker")          # they open their own window
 
 
 class Job:

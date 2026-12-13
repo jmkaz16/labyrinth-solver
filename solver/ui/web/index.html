@@ -214,6 +214,7 @@
       <details class="card" data-keep="l-tools">
         <summary>Tools <span class="sum">they open their own window</span></summary>
         <div id="tools" class="grid2"></div>
+        <p class="hint" id="tools-off" hidden>Not available: the computer that runs the program has no screen. Run them on a PC with the camera and copy settings.yaml.</p>
       </details>
       <details class="card" open data-keep="l-set">
         <summary>Settings <button class="mini" id="reset-options">Restore defaults</button></summary>
@@ -240,7 +241,7 @@
 <div id="toasts" role="status" aria-live="polite"></div>
 <canvas id="confetti"></canvas>
 <dialog id="dialog"></dialog>
-<div id="offline" hidden><div class="card"><h2>The program has <em>closed</em></h2><p>Start it again with labyrinth.bat. This window reconnects by itself.</p></div></div>
+<div id="offline" hidden><div class="card"><h2>No <em>connection</em></h2><p>The program has closed, or the network is down. This page reconnects by itself.</p></div></div>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

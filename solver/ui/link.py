@@ -19,6 +19,7 @@ from ui.firmware_model import PAD_BUTTONS, ServoModel, gamepad_pose, parse_gamep
 
 BOOT_S = 2.5                    # the UNO resets when the port is opened
 REPLY_TIMEOUT_S = 6.0           # the longest firmware sequences take ~2.5 s
+USB_SERIAL = (0x2341, 0x2A03, 0x1A86, 0x10C4, 0x0403, 0x303A)    # Arduino, CH340, CP210x, FTDI, Espressif
 LATEST = ("tilt", "move", "plat", "servo")      # sliders: only the last value matters
 
 
@@ -27,7 +28,7 @@ def list_ports() -> list[dict]:
     for p in serial.tools.list_ports.comports():
         text = f"{p.description} {p.manufacturer or ''}".lower()
         out.append({"port": p.device, "name": p.description,
-                    "arduino": any(k in text for k in ("arduino", "ch340", "usb serial", "usb-serial", "wch",
+                    "arduino": p.vid in USB_SERIAL or any(k in text for k in ("arduino", "ch340", "usb serial", "usb-serial", "wch",
                                                            "cp210", "silicon labs", "ch910"))})
     return sorted(out, key=lambda p: not p["arduino"])
 

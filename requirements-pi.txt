@@ -1,0 +1,9 @@
+# Raspberry Pi OS Lite, 64-bit (docs/raspberry-pi.md). Same as requirements.txt with OpenCV without
+# windows, which needs no graphical libraries. Never install both OpenCV packages together.
+numpy>=2.0,<3.0
+opencv-python-headless>=4.9,<6.0
+pyserial>=3.5,<4.0
+PyYAML>=6.0,<7.0
+fastapi>=0.110
+uvicorn>=0.29
+websockets>=12.0
