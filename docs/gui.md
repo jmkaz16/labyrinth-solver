@@ -55,6 +55,8 @@ gamepad), and tries to beat the **record** of the machine. The screen says the n
 
 - The clock starts after 3, 2, 1 with the marble at the first door. The legs end with the same rule as the
   ones of the machine, in order. Going around the maze instead of through it does not count.
+- The platform does not answer to the arrows until then. Frames without the marble do not cancel the
+  countdown unless they last 1 s.
 - The person only tilts, up to `control.max_tilt_deg`, the same limit as the machine.
 - If the camera does not see the marble for more than 2 s the attempt is not valid.
 - "The machine has not done it yet" is shown when there is no time. Playing that challenge in **Play** adds it.

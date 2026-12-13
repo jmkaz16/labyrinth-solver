@@ -86,7 +86,7 @@ function card(f, s) {
       <div class="row gap"><button class="btn" data-vs="play">${v ? "Play again" : "Play"}</button></div>`;
   }
   const name = `<span class="kicker">${v.where === "sim" ? "Simulation" : "Real platform"}</span>`, way = v.labels.length > 2 ? "Tour" : `Door ${v.labels[0]} to door ${v.labels[1]}`;
-  if (v.state === "WAIT") return `${name}<h1>${v.at_start ? "Ready to <em>start</em>" : "Place the <em>marble</em>"}</h1><p class="gap">${v.at_start ? `${way}. Hands off the marble.` : `At door ${v.labels[0]}.`}</p><div class="row gap"><button class="btn" data-vs="start" ${v.at_start ? "" : "disabled"}>Start</button><button class="btn ghost" data-vs="leave">Cancel</button></div>`;
+  if (v.state === "WAIT") return `${name}<h1>${v.at_start ? "Ready to <em>start</em>" : "Place the <em>marble</em>"}</h1>${v.why ? `<p class="gap"><b>${esc(v.why)}.</b></p>` : ""}<p class="gap">${v.at_start ? `${way}. Hands off the marble and press Start: the platform moves after 3, 2, 1.` : `At door ${v.labels[0]}.`}</p><div class="row gap"><button class="btn" data-vs="start" ${v.at_start ? "" : "disabled"}>Start</button><button class="btn ghost" data-vs="leave">Cancel</button></div>`;
   return `${name}<h1>${way}</h1><p class="gap">${v.state === "COUNT" ? "Get ready…" : "The doors count in order. Find your own way."}</p><div class="row gap"><button class="btn ghost" data-vs="leave">Give up</button></div>`;
 }
 

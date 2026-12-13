@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -88,8 +89,30 @@ class TestAttempt(unittest.TestCase):
         a = vs.Attempt(["a", "d"], "real", SIM, CONFIG, None)
         a.step(0.1, SIM["doors"]["a"])
         a.start(0.1)
-        a.step(0.2, SIM["doors"]["d"])
+        t = follow(a, [SIM["doors"]["d"]] * 60, 0.1)
         self.assertEqual(a.state, vs.WAIT)
+        self.assertIn("left", a.view(t)["why"])
+
+    def test_missed_frames_do_not_cancel_the_countdown(self):
+        """The real camera misses some frames: the attempt has to start, and the arrows to work."""
+        a = vs.Attempt(["a", "d"], "real", SIM, CONFIG, None)
+        door = SIM["doors"]["a"]
+        a.step(0.1, door)
+        a.step(0.13, None)                                # also when Start is pressed
+        self.assertEqual(a.start(0.13), "")
+        t = follow(a, ([door] * 10 + [None] * 5 + [door, None]) * 12, 0.13)
+        self.assertEqual(a.state, vs.RUN)
+        a.set_keys(1, 0, 1, t)
+        follow(a, [None, door] * 5, t)
+        self.assertGreater(a.command[1], 0)
+
+    def test_marble_gone_during_the_countdown(self):
+        a = vs.Attempt(["a", "d"], "real", SIM, CONFIG, None)
+        a.step(0.1, SIM["doors"]["a"])
+        a.start(0.1)
+        t = follow(a, [None] * 60, 0.1)
+        self.assertEqual(a.state, vs.WAIT)
+        self.assertIn("camera", a.view(t)["why"])
 
     def test_the_track_of_the_machine_wins_every_challenge(self):
         for key, r in SIM["records"].items():
@@ -219,6 +242,41 @@ class TestVersusEngine(unittest.TestCase):
         self.e.call("screen", {"name": "play"})
         self.wait_for(lambda f, s: f["pad"] is None and f["versus"] is None and f["servos"] == [90.0] * 6)
         self.wait_for(lambda f, s: not self.e.link.listening)
+
+    def test_arrows_move_a_real_port_when_the_camera_misses_frames(self):
+        from ui import engine as eng, link
+        from ui.demo import DemoCamera, demo_config
+        sent, frames, track = [], itertools.count(), eng.bt.track_ball
+
+        class Esp32(link.DemoPort):
+            def write(self, data):
+                sent.append(data)
+                return super().write(data)
+
+        def misses(*args):
+            found = track(*args)
+            return (False, (0.0, 0.0), (0.0, 0.0)) if next(frames) % 7 == 0 else found
+        cam = DemoCamera(demo_config(self.e.cfg), self.e._demo_tilt)
+        with mock.patch.object(eng, "open_camera", lambda *_: cam), mock.patch.object(eng.bt, "track_ball", misses), \
+                mock.patch.object(link.serial, "Serial", lambda *_, **__: Esp32()):
+            self.e.call("port", {"port": "COM6"})
+            self.e.call("camera", {"id": 0})
+            self.wait_for(lambda f, s: s["link"]["ready"] and s["board_seen"])
+            cam.world.pos = None
+            self.e.call("accept_board", {"skip": True})
+            self.wait_for(lambda f, s: s["oriented"])
+            self.e.call("map", {})
+            self.wait_for(lambda f, s: s["map"]["version"] > 0)
+            self.e.call("versus", {"where": "real", "labels": ["a", "d"]})
+            cam.world.place(*self.e.maps["doors"]["a"])
+            self.wait_for(lambda f, s: f["versus"]["at_start"])
+            self.e.call("versus_start", {})
+            self.wait_for(lambda f, s: f["versus"]["state"] == "RUN")
+            for _ in range(20):
+                self.e.call("versus_input", {"x": 1, "y": 0, "n": time.monotonic()})
+                time.sleep(0.05)
+            self.assertTrue([d for d in sent if d.startswith(b"<0,") and int(d[3:-2]) > 20], sent[-5:])
+            self.e.call("stop", {})
 
 
 if __name__ == "__main__":

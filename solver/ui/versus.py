@@ -25,6 +25,7 @@ WAIT, COUNT, RUN, DONE, VOID = "WAIT", "COUNT", "RUN", "DONE", "VOID"
 SIM_RECORDS = Path(__file__).with_name("machine_sim.json")     # tools/build_sim_records.py
 COUNT_S = 3.0
 LOST_S = 2.0                     # on the real board: a hand on the marble, or the marble on the floor
+HOLD_S = 1.0                     # the camera misses some frames: they do not cancel the countdown
 INPUT_S = 0.5                    # without news from the page the platform goes flat
 KEY_RATE, RELEASE_RATE = 9.0, 30.0    # deg/s: a short press is a small tilt
 PAD_DEAD, PAD_CURVE = 0.12, 1.6       # fine control near the centre of the stick
@@ -84,6 +85,7 @@ class Attempt:
         self.stick: tuple[float, float] | None = None       # None = keyboard
         self.tilt = np.zeros(2)                             # deg that push the marble to +x, +y
         self._in_goal_since = self._side = None
+        self._t_home = -1e9                                 # last time seen at the first door
         if world is not None:
             world.reset()
             world.place(*maps["doors"][labels[0]])
@@ -115,7 +117,7 @@ class Attempt:
             return "The attempt has already started"
         if not self.at_start:
             return f"Place the marble at door {self.labels[0]}"
-        self.state, self.t_count = COUNT, t
+        self.state, self.t_count, self.why = COUNT, t, ""
         return ""
 
     def stop(self, why: str, t: float) -> None:
@@ -134,8 +136,10 @@ class Attempt:
 
     @property
     def at_start(self) -> bool:
+        if self.ball is None:
+            return self.t is not None and self.t - self._t_home < HOLD_S
         x, y = self.maps["doors"][self.labels[0]]
-        return self.ball is not None and np.hypot(self.ball[0] - x, self.ball[1] - y) <= self.gc["start_tolerance_px"]
+        return np.hypot(self.ball[0] - x, self.ball[1] - y) <= self.gc["start_tolerance_px"]
 
     @property
     def command(self) -> tuple[float, float]:
@@ -169,10 +173,14 @@ class Attempt:
         self.ball = None if ball is None else (float(ball[0]), float(ball[1]))
         if self.ball is not None:
             self.t_seen = t
+            if self.at_start:
+                self._t_home = t
         if self.state == COUNT:
-            if not self.at_start:
+            ready = t - self.t_count >= COUNT_S
+            if t - self._t_home >= HOLD_S or (ready and not self.at_start):
                 self.state = WAIT
-            elif t - self.t_count >= COUNT_S:
+                self.why = "The camera stopped seeing the marble" if self.ball is None else "The marble left the door"
+            elif ready:
                 self.state, self.t0, self.t_leg, self.t_seen = RUN, t, t, t
         elif self.state == RUN:
             if self.ball is None:
