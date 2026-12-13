@@ -3,36 +3,17 @@
     apply_calibration(frame, config)       -> undistorted 1280x720 BGR frame
     compute_homography(frame, config)      -> 3x3 H (camera image -> rectified canvas)
     warp_board(frame, H, config)           -> rectified (661, 640, 3) canvas
-    reset_homography()                     -> forget the tracked corners
+    reset_homography()                     -> forget the tracked corners & detected orientation
     get_last_corners()                     -> last 4 corners found in the image (TL, TR, BR, BL)
     get_status()                           -> how the last H was obtained: 'tracked', 'full' or 'held'
+    get_orientation_shift()                -> 0..3 quarter-turns applied so 3 entrances are at canvas top
 
-How H is found:
-  The plane is the top of the red maze walls. Its 4 points are the 4 OUTER
-  corners of the red maze rectangle, whose canvas positions come from the STL
-  (config board.red_corner_dst_px, clockwise from top-left). The canvas top is the platform
-  FRONT: the side with the 3 entrances.
-
-  1. Full search (first frame, or when tracking is lost):
-     red mask (hsv_ranges.wall_inner_red) -> small opening -> connected
-     components, dropping blobs smaller than homography.min_blob_ratio of the
-     largest one (the red frame is split by the entrance/exit gaps, so all
-     big pieces are kept), plus small pieces (>= SMALL_BLOB_RATIO) close to them (glare can
-     break a wall into small pieces) -> convex hull of all of them -> each corner is the hull point
-     furthest along its diagonal (min x+y = image top-left, max x-y = top-right, ...), so a
-     piece of red frame missing by glare only moves a corner a little and step 3 fixes it.
-     Clockwise from the image top-left, then shifted by homography.corner_rotation (0-3)
-     in case the camera is mounted rotated.
-  2. Tracking (camera on a tripod, the board tilts and moves in the image):
-     each corner is searched only inside a window of homography.search_window_px
-     around its last position; the corner is the mean of the 5 red pixels that
-     lie furthest from the board centre in that corner's direction. If a corner
-     is missing, a full search is done and each new corner is matched to the
-     nearest previous one. If that also fails, the last H is returned.
-  3. Edge refinement (always, after 1 or 2): along each side of the quadrilateral, the
-     outermost red pixel is searched across the side at EDGE_SAMPLES points; a robust line is
-     fitted to each side and each corner is the crossing of its two lines. A corner hidden by
-     a hand, or a door gap, only removes some samples, so the corner is still right.
+Orientation invariance:
+  The board can be placed at any rotation (0-360 deg) under the camera.
+  1. Full search fits an oriented minimum-area bounding box (cv2.minAreaRect) to the red
+     frame hull so corners are found at any angle, then refines them via edge line intersections.
+  2. On the first valid frame, the warped red frame is inspected for door-sized gaps (~20 mm);
+     the side with the 3 entrances (FRONT) is automatically mapped to the canvas top edge (-Y).
 """
 from pathlib import Path
 import sys
@@ -51,10 +32,12 @@ MIN_WINDOW_PIXELS = 20                  # fewer red pixels than this in a window
 EDGE_SAMPLES = 60                       # points per side for the edge refinement
 EDGE_SEARCH_PX = 15                     # search distance across the side (camera px)
 MIN_EDGE_POINTS = 12                    # fewer points on a side = no refinement for this frame
+DOOR_MM = 20.0                          # maze door (gap in the red frame) width
 
 LAST_H: np.ndarray | None = None
 _last_corners: np.ndarray | None = None
 _status = "none"
+_orientation_shift: int | None = None
 
 
 # --------------------------------------------------------------------------- lens
@@ -88,9 +71,19 @@ def _red_mask(frame: np.ndarray, config: dict) -> np.ndarray:
     return cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
 
 
+def _order_box_cw(pts: np.ndarray) -> np.ndarray:
+    """Orders 4 rectangle corners clockwise starting from the image top-leftmost corner."""
+    pts = np.asarray(pts, dtype=np.float32)
+    centre = pts.mean(axis=0)
+    angles = np.arctan2(pts[:, 1] - centre[1], pts[:, 0] - centre[0])
+    cw = pts[np.argsort(angles)]  # image coords: y down -> increasing angle is clockwise
+    start = int(np.argmin(cw[:, 0] + cw[:, 1]))
+    return np.roll(cw, -start, axis=0)
+
+
 def find_red_corners(frame: np.ndarray, config: dict) -> np.ndarray | None:
-    """Full-image search of the 4 outer corners of the red maze rectangle.
-    Returns a (4, 2) float32 array ordered like board.red_corner_dst_px, or None."""
+    """Full-image search of the 4 outer corners of the red maze rectangle at any rotation (0-360 deg).
+    Returns a (4, 2) float32 array in clockwise order, or None."""
     hcfg = config["homography"]
     mask = _red_mask(frame, config)
     n, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
@@ -108,12 +101,16 @@ def find_red_corners(frame: np.ndarray, config: dict) -> np.ndarray | None:
     if near:
         ys, xs = np.nonzero(np.isin(labels, np.r_[big, near]))
         hull = cv2.convexHull(np.column_stack([xs, ys]).astype(np.int32))
-    h = hull.reshape(-1, 2).astype(np.float64)
-    s, d = h[:, 0] + h[:, 1], h[:, 0] - h[:, 1]
-    quad = np.float32([h[np.argmin(s)], h[np.argmax(d)], h[np.argmax(s)], h[np.argmin(d)]])  # TL TR BR BL
-    if len({tuple(p) for p in quad}) < 4 or             cv2.contourArea(quad) < MIN_QUAD_AREA_RATIO * cv2.contourArea(hull):
+
+    # Oriented bounding rectangle works for arbitrary board angles (0-360 deg)
+    rect = cv2.minAreaRect(hull)
+    box = cv2.boxPoints(rect)
+    quad = _order_box_cw(box)
+
+    if len({tuple(np.round(p, 1)) for p in quad}) < 4 or \
+            cv2.contourArea(hull) < MIN_QUAD_AREA_RATIO * cv2.contourArea(quad):
         return None
-    return np.roll(quad, -int(hcfg["corner_rotation"]), axis=0)
+    return quad
 
 
 def _track_corner(mask: np.ndarray, corners: np.ndarray, i: int, window: int) -> np.ndarray | None:
@@ -128,7 +125,10 @@ def _track_corner(mask: np.ndarray, corners: np.ndarray, i: int, window: int) ->
     if len(xs) < MIN_WINDOW_PIXELS:
         return None
     outward = corners[i] - corners.mean(axis=0)
-    outward /= np.linalg.norm(outward)
+    norm = np.linalg.norm(outward)
+    if norm < 1e-6:
+        return None
+    outward /= norm
     furthest = np.argsort(xs * outward[0] + ys * outward[1])[-EXTREME_PIXELS:]
     return np.float32([xs[furthest].mean() + x0, ys[furthest].mean() + y0])
 
@@ -182,17 +182,52 @@ def refine_corners(mask: np.ndarray, corners: np.ndarray, iterations: int = 3) -
     return c.astype(np.float32)
 
 
+def _detect_entrance_side(frame: np.ndarray, corners: np.ndarray, config: dict) -> int | None:
+    """Warps the board using `corners` and returns which side (0=top, 1=right, 2=bottom, 3=left)
+    has the 3 entrances (most door-sized gaps). Returns None if ambiguous."""
+    b = config["board"]
+    dst = np.array(b["red_corner_dst_px"], dtype=np.float32)
+    H_tmp = cv2.getPerspectiveTransform(corners, dst).astype(np.float64)
+    warped = warp_board(frame, H_tmp, config)
+
+    red = _red_mask(warped, config) > 0
+    (x0, y0), _, (x1, y1), _ = np.round(dst).astype(int)
+    ppm = np.ptp(np.asarray(b["aruco_dst_pts"], dtype=np.float64)[:, 0]) / float(b["width_mm"])
+    band = max(3, int(round(float(b["wall_thickness_mm"]) * ppm)))
+    a, c = 2, band - 2
+    profiles = [
+        red[y0 + a:y0 + c, x0 + band:x1 - band].any(axis=0),
+        red[y0 + band:y1 - band, x1 - c:x1 - a].any(axis=1),
+        red[y1 - c:y1 - a, x0 + band:x1 - band].any(axis=0),
+        red[y0 + band:y1 - band, x0 + a:x0 + c].any(axis=1),
+    ]
+    door_px = DOOR_MM * ppm
+    doors = []
+    for prof in profiles:
+        p = cv2.morphologyEx(prof.astype(np.uint8)[None], cv2.MORPH_CLOSE, np.ones((1, 9), np.uint8))[0] > 0
+        gaps = np.flatnonzero(np.diff(np.r_[1, p.astype(int), 1]))
+        lengths = gaps[1::2] - gaps[0::2]
+        doors.append(int(((lengths >= 0.6 * door_px) & (lengths <= 1.6 * door_px)).sum()))
+
+    doors_arr = np.array(doors)
+    order = np.argsort(-doors_arr, kind="stable")
+    if doors_arr[order[0]] < 2 or doors_arr[order[0]] == doors_arr[order[1]]:
+        return None
+    return int(order[0])
+
+
 # --------------------------------------------------------------------------- API
 def reset_homography() -> None:
-    """Forgets the tracked corners and the last H (next call does a full search)."""
-    global LAST_H, _last_corners, _status
+    """Forgets the tracked corners, orientation shift and last H (next call does a full search)."""
+    global LAST_H, _last_corners, _status, _orientation_shift
     LAST_H = None
     _last_corners = None
     _status = "none"
+    _orientation_shift = None
 
 
 def get_last_corners() -> np.ndarray | None:
-    """Last 4 red corners found in the camera image (TL, TR, BR, BL), or None."""
+    """Last 4 red corners found in the camera image (TL, TR, BR, BL in canonical board coords), or None."""
     return None if _last_corners is None else _last_corners.copy()
 
 
@@ -201,14 +236,28 @@ def get_status() -> str:
     return _status
 
 
+def get_orientation_shift() -> int:
+    """Quarter-turns (0..3) applied to place the 3-entrance FRONT edge at the canvas top."""
+    return 0 if _orientation_shift is None else _orientation_shift
+
+
+def set_orientation_shift(shift: int) -> None:
+    """Manually overrides the quarter-turn shift (0..3) and resets tracked corners."""
+    global _orientation_shift, _last_corners, LAST_H
+    _orientation_shift = int(shift) % 4
+    _last_corners = None
+    LAST_H = None
+
+
 def compute_homography(frame: np.ndarray, config: dict) -> np.ndarray:
-    """Finds the 4 red maze corners and returns the 3x3 float64 perspective matrix H."""
-    global LAST_H, _last_corners, _status
+    """Finds the 4 red maze corners and returns the 3x3 float64 perspective matrix H.
+    Automatically detects board orientation (3 entrances -> canvas top) regardless of camera angle."""
+    global LAST_H, _last_corners, _status, _orientation_shift
     dst = np.array(config["board"]["red_corner_dst_px"], dtype=np.float32)
+    mask = _red_mask(frame, config)
     corners = None
 
     if _last_corners is not None:
-        mask = _red_mask(frame, config)
         window = int(config["homography"]["search_window_px"])
         tracked = [_track_corner(mask, _last_corners, i, window) for i in range(4)]
         if all(p is not None for p in tracked):
@@ -216,16 +265,27 @@ def compute_homography(frame: np.ndarray, config: dict) -> np.ndarray:
             status = "tracked"
 
     if corners is None:
-        mask = None
         found = find_red_corners(frame, config)
-        if found is not None and _last_corners is not None:
-            # keep the same corner identity as before (nearest previous corner)
-            found = np.float32([found[np.argmin(np.linalg.norm(found - p, axis=1))] for p in _last_corners])
+        if found is not None:
+            found = refine_corners(mask, found)
+            if _last_corners is not None:
+                # Keep the exact corner identity established earlier (nearest previous corner)
+                found = np.float32([found[np.argmin(np.linalg.norm(found - p, axis=1))] for p in _last_corners])
+            else:
+                # First detection: auto-orient so the side with 3 entrances becomes canvas top (index 0)
+                if _orientation_shift is None:
+                    detected_side = _detect_entrance_side(frame, found, config)
+                    if detected_side is not None:
+                        _orientation_shift = detected_side
+                    else:
+                        _orientation_shift = int(config["homography"].get("corner_rotation", 0)) % 4
+                found = np.roll(found, -_orientation_shift, axis=0)
         corners = found
         status = "full"
 
-    if corners is not None:
-        corners = refine_corners(mask if mask is not None else _red_mask(frame, config), corners)
+    if corners is not None and status == "tracked":
+        corners = refine_corners(mask, corners)
+
     if corners is not None and len({tuple(np.round(c, 1)) for c in corners}) == 4:
         _last_corners = corners
         _status = status
