@@ -4,7 +4,7 @@ vision/map_builder.py  ·  Mapas de ocupación (SPEC §2 y §6)
 Se ejecuta UNA vez en STATE 0: INIT, con el tablero SIN canica, sobre la imagen rectificada
 640x661 px que devuelve warp_board().
 
-    build_occupancy_grid(warped_frame, config) -> (grid, goal_px)   # A* del LABERINTO
+    build_occupancy_grid(warped_frame, config) -> grid              # A* del LABERINTO
     build_return_grid(warped_frame, config)    -> grid_return       # A* del RETORNO
     find_openings(warped_frame, config)        -> [(x, y), ...]     # huecos del marco
 
@@ -72,7 +72,7 @@ def _board_region_mask(config: dict) -> np.ndarray:
 
 def _segment(warped_frame: np.ndarray, config: dict, inflation_px: int | None = None,
              board_region: bool = True, require_white: bool = False) -> dict:
-    """Máscaras en px: suelo libre, meta, paredes rojas y obstáculos ya dilatados.
+    """Máscaras en px: suelo libre, paredes rojas y obstáculos ya dilatados.
 
     Las PAREDES se detectan por color (rojo y azul) y el suelo es todo lo demás dentro del marco.
     Así vale para el suelo negro que ve la cámara real y para el suelo blanco de los dibujos; no se
@@ -91,7 +91,6 @@ def _segment(warped_frame: np.ndarray, config: dict, inflation_px: int | None = 
     band = _wall_band_px(config)
     red = _clean_walls(build_hsv_mask(hsv, hsv_r["wall_inner_red"]) > 0, band)
     blue = _clean_walls(build_hsv_mask(hsv, hsv_r["wall_outer_blue"]) > 0, band)
-    goal = build_hsv_mask(hsv, hsv_r["goal_green"]) > 0
 
     free = ~(red | blue)
     if board_region:              # laberinto y huecos: dentro del rectángulo de aruco_dst_pts
@@ -110,7 +109,7 @@ def _segment(warped_frame: np.ndarray, config: dict, inflation_px: int | None = 
     r = int(b["wall_inflation_px"] if inflation_px is None else inflation_px)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
     inflated = cv2.dilate((~free).astype(np.uint8), kernel) > 0
-    return {"free": free, "goal": goal & free, "red": red, "blue": blue, "inflated": inflated}
+    return {"free": free, "red": red, "blue": blue, "inflated": inflated}
 
 
 def _clean_walls(mask: np.ndarray, band: int) -> np.ndarray:
@@ -184,27 +183,18 @@ def _to_grid(obstacle: np.ndarray, config: dict) -> np.ndarray:
     return obstacle[c0:(H // cell) * cell:cell, c0:(W // cell) * cell:cell].astype(np.uint8)
 
 
-def _goal_centroid(goal: np.ndarray) -> tuple[int, int] | None:
-    n, _, stats, centroids = cv2.connectedComponentsWithStats(goal.astype(np.uint8), connectivity=8)
-    if n < 2:
-        return None
-    i = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
-    return int(round(centroids[i][0])), int(round(centroids[i][1]))
-
-
 # ---------------------------------------------------------------------------------------------
 # API
 # ---------------------------------------------------------------------------------------------
 def build_occupancy_grid(
     warped_frame: np.ndarray,
     config: dict
-) -> tuple[np.ndarray, tuple[int, int] | None]:
+) -> np.ndarray:
     """
     Returns:
         grid: 2D uint8 array of shape (132, 128) indexed as grid[row_y, col_x] with ONLY the
               maze square free (0 = free floor, 1 = pre-dilated obstacle or outside the maze).
-        goal_px: Center (xg, yg) of the largest green mark (goal_green), or None if there is none
-                 (entry/exit will then come from find_openings / the hand gesture).
+    The goals are the doors of the maze frame (find_openings / door_selector), not a marker.
     """
     s = _segment(warped_frame, config)
     x0, y0, x1, y1 = _maze_box(s["red"], _wall_band_px(config) ** 2)
@@ -212,7 +202,7 @@ def build_occupancy_grid(
     inside[y0:y1 + 1, x0:x1 + 1] = True
     # La zona exterior se quita DESPUÉS de dilatar, para no engordar artificialmente los huecos
     grid = _to_grid(s["inflated"] | ~inside, config)
-    return grid, _goal_centroid(s["goal"])
+    return grid
 
 
 def build_return_grid(warped_frame: np.ndarray, config: dict) -> np.ndarray:
