@@ -226,6 +226,8 @@ Legs are either **maze** legs (through the red maze, on the maze grid) or **retu
 python solver/main.py [--mode select|tour] [--dry-run] [--camera ID] [--port COMx] [--doors a,d,...] [--guide]
 ```
 
+Everything can also be done from the graphical interface, `python solver/gui.py` (see [gui.md](gui.md)), which runs this same `Game` class.
+
 **Logs:** every run writes `logs/run_<stamp>_<mode>.csv` (time, state, leg, marble, target, tilt, event) and `logs/run_<stamp>_<mode>_board.png`, the empty-board reference. `logs/` is gitignored.
 
 ---
@@ -529,7 +531,8 @@ class SerialBridge:
   | `U` | blue walls |
   | `Q` / `ESC` | quit |
 
-- **`stewart_gui.py`:** manual control GUI for every firmware command (buttons, sliders, keyboard). It uses the MANUAL state, so there is no watchdog. Options: `--port`, `--connect`, `--dry-run`.
+- **`stewart_gui.py`:** manual control GUI for every firmware command (buttons, sliders, keyboard). It uses the MANUAL state, so there is no watchdog. Options: `--port`, `--connect`, `--dry-run`. The Platform screen of `solver/gui.py` does the same with a 3D view.
+- **`build_platform_glb.py`:** builds the 3D model of the GUI from the CAD files. Only needed if the CAD changes.
 
 ---
 
@@ -582,4 +585,5 @@ Run from the repository root with `python -m unittest discover -s tests` (170 te
 | `test_astar.py` | Paths, `plan_route` |
 | `test_pid.py` | Signs, clamping, reset, velocity mode, output smoothing, friction, closed loop with latency and friction |
 | `test_serial_bridge.py`, `test_serial_link.py`, `test_units_per_deg.py` | Frames, ACK/timeout, unit conversion |
+| `test_ui.py` | GUI: servo model against the firmware, shared serial link, settings, past runs, demo game, STOP, web server |
 | `test_main.py` | Routes, start, legs, full tour, select approach legs, lost marble, keys, HUD |
