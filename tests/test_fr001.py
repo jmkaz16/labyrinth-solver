@@ -15,15 +15,22 @@ Arduino), as in a real run: the marble is shown for a few frames and then SPACE 
     Negative cases: marble on the other two starts, on the exit d, in the maze centre, in the
         maze 60 px from the start, on the return lane between two starts.
         Pass: the game does not start (stays in WAIT_START).
-    N_TRIALS trials per case (photo and +-3 px jitter change between trials).
-    Criterion: every trial of every case passes.
+    N_TRIALS trials per case (photo and +-3 px jitter change between trials; positions taken from
+    the doors found on the photo of that trial). Criterion: every trial of every case passes.
+FR-1.002 with the camera (--live, TestFR1002Live): same cases with the real marble. The empty
+    board is mapped (SPACE), then each case shows a yellow target: put the marble on it, SPACE.
+    main.Game runs in tour mode on the live frames, with a DryRunBridge (the platform is not moved).
 
 Evidence: tests/output/fr001/fr1002_start_identification.png (see README.md there).
 
 Run (from any folder):
-    python tests/test_fr001.py -v
+    python tests/test_fr001.py -v                                    # simulation
+    python tests/test_fr001.py -v --live [--camera 1] [--trials 2]   # camera; keys SPACE, s skip, q quit
 """
+import argparse
+import os
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -154,10 +161,42 @@ def save_evidence(tiles, path) -> None:
 
 
 # --------------------------------------------------------------------------- test
+def evaluate(row, started, message) -> None:
+    named = f"door {row['start']}:" in message and "SPACE" in message
+    row["started"] += started
+    row["named"] += named
+    row["passed"] += (started and named) if row["expected"] else not started
+    row["ok"] = row["passed"] == row["trials"]
+
+
+def report(rows, board, maps, tol, name, title) -> None:
+    print(f"\n\n{title} (start of the route, marble position, trials passed)")
+    for r in rows:
+        print(f"  [{'PASS' if r['ok'] else 'FAIL'}] route {r['start']}->d  {r['case']:<24} "
+              f"expected {'start' if r['expected'] else 'no start':<8}  started {r['started']}/{r['trials']}"
+              f"  passed {r['passed']}/{r['trials']}")
+    save_evidence([draw_start(board, [r for r in rows if r["start"] == s], s, maps, tol) for s in STARTS],
+                  EVIDENCE_DIR / f"{name}.png")
+
+
+class FR1002Checks:
+    def test_identifies_the_start(self):
+        """Marble on the start of the route: the game starts and the message names that start."""
+        for r in (r for r in self.rows if r["expected"] and r["trials"]):
+            with self.subTest(route=f"{r['start']}->d", case=r["case"]):
+                self.assertEqual(r["started"], r["trials"], "the game did not start")
+                self.assertEqual(r["named"], r["trials"], "the start was not identified")
+
+    def test_no_start_outside_the_start(self):
+        """Marble anywhere else: the game does not start."""
+        for r in (r for r in self.rows if not r["expected"] and r["trials"]):
+            with self.subTest(route=f"{r['start']}->d", case=r["case"]):
+                self.assertEqual(r["started"], 0, f"the game started {r['started']}/{r['trials']} times")
+
+
 @unittest.skipUnless(all(p.exists() for p in PHOTOS), "needs the board_raw photos in experiments/")
-class TestFR1002(unittest.TestCase):
-    """FR-1.002 Start identification: the system identifies the start the marble is on and does
-    not start a run if the marble is not on it."""
+class TestFR1002(FR1002Checks, unittest.TestCase):
+    """FR-1.002 Start identification (simulation)."""
 
     @classmethod
     def setUpClass(cls):
@@ -168,40 +207,101 @@ class TestFR1002(unittest.TestCase):
         rng = np.random.default_rng(0)
         cls.rows = []
         for start in STARTS:
-            for name, p, expected in placements(all_maps[-1], start, tol):
+            for c, (name, p, expected) in enumerate(placements(all_maps[-1], start, tol)):
                 row = {"start": start, "case": name, "p": p, "expected": expected,
                        "trials": N_TRIALS, "started": 0, "named": 0, "passed": 0}
                 for k in range(N_TRIALS):
                     i = k % len(boards)
+                    q = placements(all_maps[i], start, tol)[c][1]          # doors of this photo
                     jitter = rng.integers(-JITTER_PX, JITTER_PX + 1, size=2)
-                    started, message = play(cfg, all_maps[i], boards[i], start, np.add(p, jitter))
-                    named = f"door {start}:" in message and "SPACE" in message
-                    row["started"] += started
-                    row["named"] += named
-                    row["passed"] += (started and named) if expected else not started
-                row["ok"] = row["passed"] == N_TRIALS
+                    evaluate(row, *play(cfg, all_maps[i], boards[i], start, np.add(q, jitter)))
                 cls.rows.append(row)
-        print("\n\nFR-1.002 results (start of the route, marble position, trials passed)")
-        for r in cls.rows:
-            print(f"  [{'PASS' if r['ok'] else 'FAIL'}] route {r['start']}->d  {r['case']:<24} "
-                  f"expected {'start' if r['expected'] else 'no start':<8}  started {r['started']}/{r['trials']}"
-                  f"  passed {r['passed']}/{r['trials']}")
-        save_evidence([draw_start(boards[-1], [r for r in cls.rows if r["start"] == s], s, all_maps[-1], tol)
-                       for s in STARTS], EVIDENCE_DIR / "fr1002_start_identification.png")
+        report(cls.rows, boards[-1], all_maps[-1], tol, "fr1002_start_identification", "FR-1.002 simulation")
 
-    def test_identifies_the_start(self):
-        """Marble on the start of the route: the game starts and the message names that start."""
-        for r in (r for r in self.rows if r["expected"]):
-            with self.subTest(route=f"{r['start']}->d", case=r["case"]):
-                self.assertEqual(r["started"], r["trials"], "the game did not start")
-                self.assertEqual(r["named"], r["trials"], "the start was not identified")
 
-    def test_no_start_outside_the_start(self):
-        """Marble anywhere else: the game does not start."""
-        for r in (r for r in self.rows if not r["expected"]):
-            with self.subTest(route=f"{r['start']}->d", case=r["case"]):
-                self.assertEqual(r["started"], 0, f"the game started {r['started']}/{r['trials']} times")
+# --------------------------------------------------------------------------- camera
+WINDOW = "FR-1.002 live"
+
+
+def wait_space(cam, text, target=None, tol=None):
+    """Shows the live rectified board (and the target) until SPACE / s / q. Returns the key."""
+    while True:
+        canvas = cam.canvas()
+        img = canvas.copy() if canvas is not None else np.zeros((661, 640, 3), np.uint8)
+        if target is not None:
+            cv2.circle(img, tuple(int(v) for v in target), int(tol), (0, 220, 255), 2, cv2.LINE_AA)
+            cv2.drawMarker(img, tuple(int(v) for v in target), (0, 220, 255), cv2.MARKER_CROSS, 20, 2)
+        for i, line in enumerate((text, "SPACE ok   s skip   q quit")):
+            cv2.putText(img, line, (8, 22 + 24 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4)
+            cv2.putText(img, line, (8, 22 + 24 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
+        cv2.imshow(WINDOW, img)
+        key = cv2.waitKey(1) & 0xFF
+        if key in (ord(" "), ord("s"), ord("q")):
+            return chr(key)
+
+
+def play_live(cfg, maps, cam, start) -> tuple[bool, str]:
+    """One live trial: tour route start -> d, WAIT_FRAMES live frames, then SPACE."""
+    game = game_main.Game(cfg, "tour", game_main.DryRunBridge(), maps)
+    if not game.set_route([start, "d"]):
+        raise RuntimeError(game.message)
+    t0 = time.perf_counter()
+    for _ in range(WAIT_FRAMES):
+        game.step(cam.canvas(), time.perf_counter() - t0)
+    message = game.message
+    game.step(cam.canvas(), time.perf_counter() - t0, key=game_main.KEY_SPACE)
+    return game.state == game_main.PLAYING, message
+
+
+class TestFR1002Live(FR1002Checks, unittest.TestCase):
+    """FR-1.002 Start identification with the camera and the real marble."""
+
+    @classmethod
+    def setUpClass(cls):
+        if os.environ.get("FR001_LIVE") != "1":
+            raise unittest.SkipTest("camera test: run with --live")
+        cfg = load_config()
+        tol = float(game_main.game_cfg(cfg)["start_tolerance_px"])
+        cam_id = os.environ.get("FR001_CAMERA", "")
+        trials = int(os.environ.get("FR001_TRIALS", "1"))
+        cam = game_main.Camera(cfg, int(cam_id) if cam_id else None)
+        cls.rows = []
+        try:
+            hg.reset_homography()
+            if wait_space(cam, "Empty board: no marble, no hands") == "q":
+                raise unittest.SkipTest("cancelled")
+            reference = cam.empty_board(10)
+            maps = game_main.build_maps(reference, cfg)
+            print(f"\ndoors found: {maps['doors']}")
+            for start in STARTS:
+                for name, p, expected in placements(maps, start, tol):
+                    row = {"start": start, "case": name, "p": p, "expected": expected,
+                           "trials": 0, "started": 0, "named": 0, "passed": 0, "ok": True}
+                    for k in range(trials):
+                        key = wait_space(cam, f"route {start}->d: marble on '{name}' ({k + 1}/{trials})", p, tol)
+                        if key == "q":
+                            cls.rows.append(row)
+                            raise KeyboardInterrupt
+                        if key == "s":
+                            continue
+                        row["trials"] += 1
+                        evaluate(row, *play_live(cfg, maps, cam, start))
+                        print(f"  route {start}->d  {name:<24} started {row['started']}/{row['trials']}")
+                    cls.rows.append(row)
+        except KeyboardInterrupt:
+            print("stopped by the user")
+        finally:
+            cam.release()
+            cv2.destroyAllWindows()
+        report([r for r in cls.rows if r["trials"]], reference, maps, tol, "fr1002_start_identification_live",
+               "FR-1.002 camera")
 
 
 if __name__ == "__main__":
-    unittest.main()
+    ap = argparse.ArgumentParser(add_help=False)
+    ap.add_argument("--live", action="store_true", help="FR-1.002 with the camera and the real marble")
+    ap.add_argument("--camera", default="", help="camera id (default: settings.yaml)")
+    ap.add_argument("--trials", default="1", help="live trials per case")
+    args, rest = ap.parse_known_args()
+    os.environ.update(FR001_LIVE="1" if args.live else "0", FR001_CAMERA=args.camera, FR001_TRIALS=args.trials)
+    unittest.main(argv=[sys.argv[0]] + rest)
