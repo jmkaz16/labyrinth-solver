@@ -110,7 +110,7 @@ def game_cfg(config: dict) -> dict:
 # =============================================================================================
 def build_maps(reference: np.ndarray, config: dict) -> dict:
     """Maze grid, return grid and doors from the rectified EMPTY board."""
-    grid, _goal = mb.build_occupancy_grid(reference, config)
+    grid = mb.build_occupancy_grid(reference, config)
     return {"grid": {MAZE: grid, BACK: mb.build_return_grid(reference, config)},
             "doors": dict(zip(ds.DOOR_LABELS, ds.door_positions(reference, config))),
             "maze_box": maze_box(config)}
