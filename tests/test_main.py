@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -29,6 +30,7 @@ from main import (BACK, END_GAME, KEY_ESC, KEY_SPACE, MAZE, PLAYING, RETURN,  # 
                   build_route)
 from tests.test_homography import FLOOR, GREEN, make_canvas  # noqa: E402
 from utils import load_config  # noqa: E402
+from vision import ball_tracker as bt  # noqa: E402
 from vision import homography as hg  # noqa: E402
 
 WHITE_FLOOR = (235, 235, 235)
@@ -220,11 +222,37 @@ class TestPlay(GameTestCase):
         self.assertEqual(game.state, END_GAME)
         self.assertIn("2/2 legs", game.message)
 
+    def test_select_rolled_in_through_a_door_still_uses_the_lane(self):
+        doors = self.maps["doors"]
+        x0, y0, x1, y1 = self.maps["maze_box"]
+        for start, goal in (("b", "d"), ("d", "a"), ("a", "d"), ("c", "d")):
+            with self.subTest(start=start, goal=goal):
+                inside = build_route([start, goal], self.maps)[0].path      # into the maze
+                p = next(q for q in inside if np.hypot(q[0] - doors[start][0], q[1] - doors[start][1]) > 43)
+                leg = game_main.approach_leg(p, goal, self.maps, self.cfg)
+                self.assertEqual(leg.kind, BACK)
+                deep = [q for q in leg.path if x0 + 45 < q[0] < x1 - 45 and y0 + 60 < q[1] < y1 - 60]
+                self.assertEqual(deep, [], "it crosses the maze")
+
+    def test_select_new_game_after_rolling_in_goes_round_the_lane(self):
+        """Real game: it ended at b, the marble rolled 43 px in, and the new route began at d."""
+        game = self.new_game("select")
+        game.set_route(["d", "a"])
+        b = self.maps["doors"]["b"]
+        p = (b[0] + 7, b[1] + 43)
+        self.step(game, p, frames=3)
+        self.step(game, p, key=KEY_SPACE)
+        self.assertEqual([(lg.goal, lg.kind) for lg in game.legs], [("d", BACK), ("a", MAZE)])
+        self.assertEqual(game.state, RETURN)
+        self.play_to_the_end(game)
+        self.assertEqual(game.state, END_GAME)
+        self.assertIn("2/2 legs", game.message)
+
     def test_select_from_inside_the_maze_goes_through_the_maze(self):
         game = self.new_game("select")
         game.set_route(["a", "d"])
         p = next(q for q in build_route(["b", "d"], self.maps)[0].path
-                 if min(np.hypot(q[0] - x, q[1] - y) for x, y in self.maps["doors"].values()) > 80)
+                 if min(np.hypot(q[0] - x, q[1] - y) for x, y in self.maps["doors"].values()) > 120)
         self.step(game, p, frames=3)
         self.step(game, p, key=KEY_SPACE)
         self.assertEqual(game.legs[0].kind, MAZE)
@@ -344,6 +372,23 @@ class TestPlay(GameTestCase):
         game = self.new_game()
         self.start(game, ["a", "d", "b"])
         self.assertEqual(game.draw(self.board).shape, self.board.shape)
+
+
+class TestMarbleCircle(unittest.TestCase):
+
+    def test_circle_is_drawn_where_the_marble_is_seen(self):
+        cfg = load_config()
+        geo = (np.array([337.0, 338.0]), 253.0)
+        with mock.patch.object(bt, "camera_geometry", return_value=geo):
+            for seen in ((60, 60), (129, 48), (600, 620)):
+                depth = cfg["tracker"]["wall_height_mm"] - cfg["tracker"]["ball_diameter_mm"] / 2
+                pos = bt.correct_parallax(seen, *geo, depth)
+                self.assertGreater(np.hypot(*(pos - seen)), 10)          # the control position is shifted
+                np.testing.assert_allclose(bt.apparent_px(pos, cfg), seen, atol=1e-6)
+
+    def test_same_position_without_homography(self):
+        with mock.patch.object(bt, "camera_geometry", return_value=None):
+            self.assertEqual(bt.apparent_px((10, 20), load_config()), (10.0, 20.0))
 
 
 if __name__ == "__main__":

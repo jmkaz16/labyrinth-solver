@@ -104,6 +104,7 @@ Built **once in INIT** from the rectified image of the **empty board**: no marbl
   - The lane floor must be white or grey: saturation of `floor_white`, brightness `≥ board.return_floor_v_min` (80).
   - Walls are inflated by `board.return_inflation_px` (**15 px**). The lane is only about 35–43 px wide at its narrowest, so 20 px would close it.
   - The outer limit is the convex envelope of the red and blue walls.
+  - The outer wall is also drawn from its known position (`board.outer_wall_px`), because strong light hides parts of the blue line and the lane was cut there.
 - **Openings** (`find_openings`): gaps of the red frame at least one marble wide, ordered top to bottom and left to right.
 
 ### Marble tracking (`solver/vision/ball_tracker.py`)
@@ -182,7 +183,7 @@ Legs are either **maze** legs (through the red maze, on the maze grid) or **retu
 
 - **`select`:**
   - The user points at **2 doors**: the entrance and the exit.
-  - The marble may be anywhere. If it is not at the entrance, a first **approach leg** takes it there. The approach goes along the return lane, or through the maze if the marble is inside it away from the doors.
+  - The marble may be anywhere. If it is not at the entrance, a first **approach leg** takes it there. The approach goes along the return lane, also if the marble has rolled a little into the maze through a door (up to `game.lane_door_px` of corridor). It goes through the maze only if the marble is further inside.
   - Then the entrance → exit leg runs through the maze. The game ends at the exit.
   - `R` starts a new selection; the marble then goes from the old exit to the new entrance first.
 - **`tour`:**
@@ -266,12 +267,15 @@ board:
   aruco_ids: [0, 1, 2, 3]    # legacy, unused
   aruco_dst_pts: [[20, 20], [620, 20], [620, 641], [20, 641]]   # board outline on the canvas
   red_corner_dst_px: [[79.2, 78.5], [620.0, 78.5], [620.0, 581.8], [79.2, 581.8]]  # H targets
+  outer_wall_px: [[560, 31], [32, 31], [32, 629], [390, 629]]   # blue outer wall on the canvas
 
 homography:
   search_window_px: 40
   min_blob_ratio: 0.05
   corner_rotation: 0         # 0..3, quarter turns
-  guide_px_per_mm: 2.5       # board_guide target on the camera image
+  guide_px_per_mm: 2.5       # board_guide reference size on the camera image
+  guide_scale_min: 0.7       # board size accepted, compared with guide_px_per_mm (camera height)
+  guide_scale_max: 1.3
   guide_center_px: [640, 360]
   guide_tolerance_px: 20
 
@@ -300,18 +304,33 @@ planning:
   replan_threshold_px: 25.0
   lookahead_px: 35.0
   goal_tolerance_px: 15.0
+  # speed along the path: the waypoints are never stops
+  clearance_px: 35.0         # the path keeps this far from obstacles when it can (middle of the corridors)
+  cruise_speed_px_s: 130.0   # straights
+  corner_speed_px_s: 45.0    # 90 deg turns
+  goal_speed_px_s: 60.0      # at the goal door
+  brake_px_s2: 200.0         # planned braking before a corner or the goal
 
 control:
   loop_hz: 30
-  max_tilt_deg: 15.0
-  mode: velocity             # velocity (target = range, gentle speed) | position (legacy PID)
-  cruise_speed_px_s: 80.0    # velocity mode: speed asked for far from the target
-  approach_gain: 1.5         #   1/s: slower when closer
-  target_radius_px: 20.0     #   inside this the marble is "there": only braked
-  kv: 0.01                   #   deg of tilt per px/s of speed error
-  breakaway_rate_deg_s: 3.0  #   stopped marble: extra tilt grows this fast until it rolls
-  stuck_speed_px_s: 15.0
-  output_tau_s: 0.15         # smoothing: low-pass of the tilt (s)
+  max_tilt_deg: 5.0
+  mode: lqr                  # lqr | velocity (PI on the speed) | position (legacy PID)
+  # --- path following (lqr and velocity), see docs/architecture.md
+  kv: 0.0055                 # velocity mode: deg of tilt per px/s of speed error
+  disturbance_gain: 0.8      # how much of the estimated floor slope is corrected (velocity: 1.0 is better)
+  rolling_max_tilt_deg: 2.0  # limit while the marble rolls; only the push of a stuck one goes to max_tilt_deg
+  breakaway_rate_deg_s: 3.0  # stuck marble: extra tilt grows this fast until it leaves
+  stuck_speed_px_s: 15.0     # slower than this (average) counts as stuck
+  lqr:                       # deviation and speed error that cost as much as effort_deg of tilt
+    pos_tol_px: 110.0
+    vel_tol_px_s: 180.0
+    effort_deg: 0.8
+  estimator:                 # model measured on the platform
+    accel_px_s2_per_deg: 330.0
+    delay_s: 0.17            # tilt command -> seen in the image
+    bandwidth_rad_s: 6.0
+    max_disturbance_deg: 1.5
+  output_tau_s: 0.0          # smoothing: low-pass of the tilt (s)
   max_rate_deg_s: 30.0       #   max tilt increase per second (1 deg per command at 30 Hz)
   fast_release: true         #   reducing or reversing the tilt is immediate
   min_tilt_deg: 1.5          # position mode only
@@ -343,6 +362,7 @@ game:
   tour: [a, d, b, d, c, d, a]
   start_tolerance_px: 40.0
   door_radius_px: 35.0
+  lane_door_px: 100.0        # select: this close to a door, the approach uses the return lane
   goal_hold_s: 0.3
   replan_interval_s: 0.3
   reference_frames: 10
@@ -429,15 +449,29 @@ def plan_route(grid, openings, start_letter: str, end_letter: str, waypoints_px=
     """Gap to gap ("A".."D", any case). [] if no path; ValueError if a letter is unknown or both are equal."""
 def get_next_target(path_px, current_pos_px, lookahead_px=35.0, replan_threshold_px=25.0
                     ) -> tuple[tuple[int, int], bool]:   # (target_px, needs_replan)
+def path_reference(path_px, current_pos_px, config) -> tuple[dict, bool]:
+    """get_next_target plus the path point next to the marble, the direction and the speed."""
 ```
+
+**Speed along the path.** The waypoints are never stops. `path_reference` gives a speed for each point of the path: `cruise_speed_px_s` on the straights, `corner_speed_px_s` in 90° turns, `goal_speed_px_s` at the goal, braking in advance at `brake_px_s2`. With `clearance_px` the A\* keeps the path in the middle of the corridors, away from the wall ends.
+
+**Marble on the wrong side of the wall.** `main.plan_from_marble` goes through a door first: the start door in a maze leg, the one with the shortest path in a return leg.
 
 `main.py` calls `plan_route` with the 4 doors of `door_selector.door_positions`, in order a–d, so the letters A–D are the doors a–d. Replanning from the marble uses `plan_path`.
 
 ### Tilt controller (`solver/control/pid.py`)
 
-`control.mode` selects the control law.
+`control.mode` selects the control law. `main.py` passes the path reference, and then `velocity` and `lqr` share everything except the feedback law:
 
-**`velocity` (default).** The target is a **range**, not a point. The marble is asked for a gentle speed toward the target, `min(cruise_speed_px_s, approach_gain × (d − target_radius_px))`, and zero inside `target_radius_px`. The tilt is `kv × (desired velocity − measured velocity)` per axis.
+- **Model** (measured on the platform): a tilt of 1° accelerates the marble about 330 px/s² on both axes, and the effect shows in the image about 0.17 s later.
+- **Estimator** (`solver/control/estimator.py`): predicts where the marble is now from the tilts already sent, and estimates the slope of the floor (board not level, uneven floor), which is subtracted from the tilt (`disturbance_gain`).
+- **Push**: while the marble goes nowhere (velocity averaged over 0.3 s below `stuck_speed_px_s`), an extra tilt toward the target grows at `breakaway_rate_deg_s`. It is dropped as soon as the marble leaves. Static friction goes from 1° to 3° depending on the place.
+- **`velocity`**: `tilt = kv × (path speed − speed)`, aiming at the lookahead point.
+- **`lqr`** (`solver/control/lqr.py`): `tilt = −K × [deviation from the path, speed error]`. `K` comes from the Riccati equation with the weights in `control.lqr`. It is computed once and does not adapt while running.
+
+Without a path reference (`compute_tilt` called with only a target):
+
+**`velocity`.** The target is a **range**, not a point. The marble is asked for a gentle speed toward the target, `min(cruise_speed_px_s, approach_gain × (d − target_radius_px))`, and zero inside `target_radius_px`. The tilt is `kv × (desired velocity − measured velocity)` per axis.
 - Far from the target the marble rolls at cruise speed instead of accelerating at full tilt.
 - Near the target it slows down. Inside the radius it is only braked.
 - **Breakaway:** a stopped marble does not roll with a small tilt, because of static friction. While it is stopped (slower than `stuck_speed_px_s`) outside the radius, an extra tilt toward the target grows at `breakaway_rate_deg_s`. It is dropped as soon as the marble rolls. No friction value has to be known.
@@ -452,7 +486,7 @@ def get_next_target(path_px, current_pos_px, lookahead_px=35.0, replan_threshold
 **Loop rate matters.** The loop rate is shown on the HUD. The plant is fast (1° of tilt ≈ 300 px/s² of marble acceleration), so the gain that stays stable depends on latency. With ~300 ms of latency (10 Hz) `kv` must stay around 0.01 or lower. `tests/test_pid.py` simulates the loop with latency and static friction.
 
 ```python
-def compute_tilt(current_pos_px, current_vel_px_s, target_px, dt: float, config: dict) -> tuple[float, float]:
+def compute_tilt(current_pos_px, current_vel_px_s, target_px, dt: float, config: dict, ref: dict | None = None) -> tuple[float, float]:
     """(pitch, roll) in board degrees, clamped to ±control.max_tilt_deg and smoothed."""
 def desired_velocity(pos, target, control: dict) -> tuple[float, float]:   # velocity mode
 def smooth_output(pitch, roll, dt: float, config: dict) -> tuple[float, float]:   # also used to level slowly

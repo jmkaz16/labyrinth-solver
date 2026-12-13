@@ -191,6 +191,20 @@ class TestTracking(HomographyTestCase):
 
 
 # --------------------------------------------------------------------------- live test
+class TestRobustStart(HomographyTestCase):
+
+    def test_quad_must_have_the_board_proportions(self):
+        dst = np.float32(self.cfg["board"]["red_corner_dst_px"])
+        self.assertTrue(hg.quad_is_board(dst, self.cfg))
+        squashed = dst.copy()
+        squashed[:, 1] *= 0.6                           # part of the walls not detected
+        self.assertFalse(hg.quad_is_board(squashed, self.cfg))
+
+    def test_orientation_needs_several_frames(self):
+        hg.reset_homography()
+        self.assertFalse(hg.orientation_confirmed())
+
+
 def draw_overlays(img: np.ndarray, warped: np.ndarray, cfg: dict) -> tuple[np.ndarray, np.ndarray]:
     """Returns (camera_view, warped_view) as two separate images so both fit on screen."""
     view = img.copy()

@@ -27,14 +27,14 @@ import cv2
 import numpy as np
 
 SOLVER_DIR = Path(__file__).resolve().parents[1]
-for p in (SOLVER_DIR):
+for p in (SOLVER_DIR, SOLVER_DIR / "solver"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
 from tests.test_homography import FLOOR, GREEN, make_canvas
-from solver.utils import load_config, open_camera
-from solver.vision import ball_tracker as bt 
-from solver.vision import homography as hg
+from utils import load_config, open_camera
+from vision import ball_tracker as bt
+from vision import homography as hg
 
 WHITE = (235, 235, 235)
 DT = 1.0 / 30
