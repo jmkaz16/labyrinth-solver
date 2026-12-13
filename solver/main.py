@@ -92,6 +92,8 @@ DEFAULTS = {
     "tour": ["a", "d", "b", "d", "c", "d", "a"],
     "start_tolerance_px": 40.0,        # marble this close to the first door to start
     "door_radius_px": 35.0,            # marble this close to the goal door ...
+    "lane_door_px": 100.0,             # select: marble inside the maze but this close to a door
+                                       # (along the corridor) still goes by the return lane
     "goal_hold_s": 0.3,                # ... for this long finishes the leg
     "replan_interval_s": 0.3,          # at most one replan every ...
     "reference_frames": 10,            # frames averaged for the empty board image
@@ -224,16 +226,20 @@ def build_route(labels: list[str], maps: dict) -> list[Leg]:
     return legs
 
 
+def path_length(path) -> float:
+    return float(np.hypot(*np.diff(np.asarray(path, dtype=float).reshape(-1, 2), axis=0).T).sum())
+
+
 def plan_from_marble(pos, leg: Leg, maps: dict, config: dict) -> list[tuple[int, int]]:
     """Path from the marble to the goal of `leg`. If the marble is on the other side of the maze
     wall, it goes through a door first: planning on the grid of the leg alone would begin on the
     other side and push the marble against the wall. A maze leg must enter by its start door; on
-    the way back the marble can fall into the maze through any door, and leaves by the one that
-    makes the shortest path."""
+    the way back the marble can fall into the maze through any door, and leaves by the nearest
+    one (the shortest total path could cross the maze instead of using the return lane)."""
     x0, y0, x1, y1 = maps["maze_box"]
     in_maze = x0 < pos[0] < x1 and y0 < pos[1] < y1
     c = clearance(config)
-    if in_maze == (leg.kind == MAZE) or leg.start not in maps["doors"]:
+    if in_maze == (leg.kind == MAZE) or (leg.kind == MAZE and leg.start not in maps["doors"]):
         return plan(maps["grid"][leg.kind], pos, leg.goal_px, c)
     doors = [leg.start_px] if leg.kind == MAZE else list(maps["doors"].values())
     best, best_length = [], np.inf
@@ -241,27 +247,30 @@ def plan_from_marble(pos, leg: Leg, maps: dict, config: dict) -> list[tuple[int,
         to_door = plan(maps["grid"][MAZE if in_maze else BACK], pos, door, c)
         rest = [door] if door == leg.goal_px else plan(maps["grid"][leg.kind], door, leg.goal_px, c)
         if to_door and rest:
-            path = to_door + rest[1:]
-            length = float(np.hypot(*np.diff(np.asarray(path, dtype=float), axis=0).T).sum())
+            length = path_length(to_door)
             if length < best_length:
-                best, best_length = path, length
+                best, best_length = to_door + rest[1:], length
     return best or plan(maps["grid"][leg.kind], pos, leg.goal_px, c)
 
 
 def approach_leg(pos, goal: str, maps: dict, config: dict) -> Leg | None:
     """Leg from the marble position to door `goal`, or None if the marble is already there.
-    Along the return lane, unless the marble is inside the maze and away from every door
-    (then through the maze). Raises RouteError if there is no path."""
+    Along the return lane, also when the marble has rolled a little into the maze through a door
+    (less than game.lane_door_px of corridor); through the maze only if it is further inside.
+    Raises RouteError if there is no path."""
     gc, doors = game_cfg(config), maps["doors"]
     gx, gy = doors[goal]
     if np.hypot(pos[0] - gx, pos[1] - gy) <= float(gc["start_tolerance_px"]):
         return None
     x0, y0, x1, y1 = maps["maze_box"]
     in_maze = x0 < pos[0] < x1 and y0 < pos[1] < y1
-    near_door = min(np.hypot(pos[0] - x, pos[1] - y) for x, y in doors.values()) <= float(gc["door_radius_px"])
-    kind = MAZE if in_maze and not near_door else BACK
+    kind = BACK
+    if in_maze:                      # measured along the corridor: a door behind a wall is not near
+        ways = [plan(maps["grid"][MAZE], pos, d, clearance(config)) for d in doors.values()]
+        if min((path_length(w) for w in ways if w), default=np.inf) > float(gc["lane_door_px"]):
+            kind = MAZE
     leg = Leg(0, kind, "here", goal, (int(pos[0]), int(pos[1])), doors[goal])
-    leg.path = plan(maps["grid"][kind], pos, leg.goal_px, clearance(config))
+    leg.path = plan_from_marble(pos, leg, maps, config)
     if not leg.path:
         raise RouteError(f"no path from the marble to door {goal} ({kind})")
     return leg

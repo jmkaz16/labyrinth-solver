@@ -91,6 +91,8 @@ def _segment(warped_frame: np.ndarray, config: dict, inflation_px: int | None = 
     band = _wall_band_px(config)
     red = _clean_walls(build_hsv_mask(hsv, hsv_r["wall_inner_red"]) > 0, band)
     blue = _clean_walls(build_hsv_mask(hsv, hsv_r["wall_outer_blue"]) > 0, band)
+    if not board_region:          # return lane: the outer wall is also known from the geometry
+        blue |= _known_outer_wall(blue.shape, config)
 
     free = ~(red | blue)
     if board_region:              # laberinto y huecos: dentro del rectángulo de aruco_dst_pts
@@ -110,6 +112,17 @@ def _segment(warped_frame: np.ndarray, config: dict, inflation_px: int | None = 
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
     inflated = cv2.dilate((~free).astype(np.uint8), kernel) > 0
     return {"free": free, "red": red, "blue": blue, "inflated": inflated}
+
+
+def _known_outer_wall(shape: tuple[int, int], config: dict) -> np.ndarray:
+    """Dark blue outer wall drawn where it always is on the rectified canvas (board.outer_wall_px,
+    open polyline). With strong light the camera does not see parts of it as blue, and the return
+    lane was cut there. Empty mask if the setting is missing."""
+    out = np.zeros(shape, np.uint8)
+    pts = config["board"].get("outer_wall_px")
+    if pts:
+        cv2.polylines(out, [np.int32(pts)], False, 1, 3)
+    return out > 0
 
 
 def _clean_walls(mask: np.ndarray, band: int) -> np.ndarray:

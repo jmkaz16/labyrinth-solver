@@ -577,6 +577,7 @@ class TestMapBuilderSynthetic(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.cfg = prepare_config(load_settings(), inflation=10)
+        cls.cfg["board"].pop("outer_wall_px", None)          # this drawing has another outer wall
         cls.img = synthetic_board(cls.cfg)
         cls.grid = build_occupancy_grid(cls.img, cls.cfg)
         cls.grid_return = build_return_grid(cls.img, cls.cfg)
@@ -630,6 +631,14 @@ class TestMapBuilderSynthetic(unittest.TestCase):
         g2 = build_occupancy_grid(synthetic_board(self.cfg, floor=(0, 0, 0)), self.cfg)
         self.assertLess(grid_diff(self.grid, g2), 0.005)
 
+    def test_lane_is_not_cut_where_the_blue_line_is_not_seen(self):
+        cfg = copy.deepcopy(self.cfg)
+        cfg["board"]["outer_wall_px"] = [[232, 22], [618, 22], [618, 639], [62, 639]]
+        img = self.img.copy()
+        img[(img == hsv_to_bgr(115, 230, 120)).all(axis=2)] = WHITE        # no blue at all
+        self.assertFalse(all_connected(build_return_grid(img, self.cfg), self.openings, cfg)[0])
+        self.assertTrue(all_connected(build_return_grid(img, cfg), self.openings, cfg)[0])
+
     def test_noise_speck_ignored(self):
         img = self.img.copy()
         img[300:303, 120:123] = hsv_to_bgr(0, 255, 220)
@@ -648,6 +657,7 @@ class TestBoardDetection(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.cfg = prepare_config(load_settings(), inflation=10)
+        cls.cfg["board"].pop("outer_wall_px", None)          # this drawing has another outer wall
         cls.board = synthetic_board(cls.cfg)
         cls.ref_red = build_hsv_mask(cv2.cvtColor(cls.board, cv2.COLOR_BGR2HSV), cls.cfg["hsv_ranges"]["wall_inner_red"]) > 0
 

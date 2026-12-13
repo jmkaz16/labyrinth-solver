@@ -104,6 +104,7 @@ Built **once in INIT** from the rectified image of the **empty board**: no marbl
   - The lane floor must be white or grey: saturation of `floor_white`, brightness `≥ board.return_floor_v_min` (80).
   - Walls are inflated by `board.return_inflation_px` (**15 px**). The lane is only about 35–43 px wide at its narrowest, so 20 px would close it.
   - The outer limit is the convex envelope of the red and blue walls.
+  - The outer wall is also drawn from its known position (`board.outer_wall_px`), because strong light hides parts of the blue line and the lane was cut there.
 - **Openings** (`find_openings`): gaps of the red frame at least one marble wide, ordered top to bottom and left to right.
 
 ### Marble tracking (`solver/vision/ball_tracker.py`)
@@ -182,7 +183,7 @@ Legs are either **maze** legs (through the red maze, on the maze grid) or **retu
 
 - **`select`:**
   - The user points at **2 doors**: the entrance and the exit.
-  - The marble may be anywhere. If it is not at the entrance, a first **approach leg** takes it there. The approach goes along the return lane, or through the maze if the marble is inside it away from the doors.
+  - The marble may be anywhere. If it is not at the entrance, a first **approach leg** takes it there. The approach goes along the return lane, also if the marble has rolled a little into the maze through a door (up to `game.lane_door_px` of corridor). It goes through the maze only if the marble is further inside.
   - Then the entrance → exit leg runs through the maze. The game ends at the exit.
   - `R` starts a new selection; the marble then goes from the old exit to the new entrance first.
 - **`tour`:**
@@ -266,6 +267,7 @@ board:
   aruco_ids: [0, 1, 2, 3]    # legacy, unused
   aruco_dst_pts: [[20, 20], [620, 20], [620, 641], [20, 641]]   # board outline on the canvas
   red_corner_dst_px: [[79.2, 78.5], [620.0, 78.5], [620.0, 581.8], [79.2, 581.8]]  # H targets
+  outer_wall_px: [[560, 31], [32, 31], [32, 629], [390, 629]]   # blue outer wall on the canvas
 
 homography:
   search_window_px: 40
@@ -361,6 +363,7 @@ game:
   tour: [a, d, b, d, c, d, a]
   start_tolerance_px: 40.0
   door_radius_px: 35.0
+  lane_door_px: 100.0        # select: this close to a door, the approach uses the return lane
   goal_hold_s: 0.3
   replan_interval_s: 0.3
   reference_frames: 10

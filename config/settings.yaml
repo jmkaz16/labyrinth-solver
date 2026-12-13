@@ -54,6 +54,15 @@ board:
     - 581.8
   - - 79.2
     - 581.8
+  outer_wall_px:
+  - - 560
+    - 31
+  - - 32
+    - 31
+  - - 32
+    - 629
+  - - 390
+    - 629
 homography:
   search_window_px: 40
   min_blob_ratio: 0.05
@@ -202,6 +211,7 @@ game:
   - a
   start_tolerance_px: 40.0
   door_radius_px: 35.0
+  lane_door_px: 100.0
   goal_hold_s: 0.3
   replan_interval_s: 0.3
   reference_frames: 10
