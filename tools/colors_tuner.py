@@ -69,7 +69,6 @@ def main():
     print("\n--- CALIBRADOR DE COLORES HSV (1280x720 -> 640x661) ---")
     print("  [F] -> Suelo blanco (floor_white)")
     print("  [M] -> Canica oscura (ball_dark)")
-    print("  [O] -> Meta verde (goal_green)")
     print("  [B] -> Canica verde (ball_green)")
     print("  [R] -> Paredes interiores rojas A* (wall_inner_red)")
     print("  [U] -> Paredes exteriores azul oscuro (wall_outer_blue)")
@@ -92,7 +91,7 @@ def main():
             display = frame.copy()
 
             lines = [
-                f"[F] Suelo: {'OK' if 'floor_white' in samples else '--'} | [M] Bola: {'OK' if 'ball_dark' in samples else '--'} | [O] Meta: {'OK' if 'goal_green' in samples else '--'}",
+                f"[F] Suelo: {'OK' if 'floor_white' in samples else '--'} | [M] Bola: {'OK' if 'ball_dark' in samples else '--'}",
                 f"[R] Pared Roja: {'OK' if 'wall_inner_red' in samples else '--'} | [U] Pared Azul: {'OK' if 'wall_outer_blue' in samples else '--'} | [B] Canica verde: {'OK' if 'ball_green' in samples else '--'}",
                 f"Vista: {preview_key or 'NINGUNA'} | [G] Guardar | [ESC] Salir",
             ]
@@ -124,12 +123,6 @@ def main():
                     rng.update({"h_min": 0, "h_max": 179, "s_min": 0, "v_min": 0, "s_max": 255})
                     samples["ball_dark"] = rng
                     preview_key = "ball_dark"
-            elif key == ord("o"):
-                box = select_box("Selecciona meta verde", frame)
-                if box:
-                    x, y, w, h = box
-                    samples["goal_green"] = compute_hsv_stats(hsv[y:y+h, x:x+w])["range"]
-                    preview_key = "goal_green"
             elif key == ord("b"):
                 box = select_box("Select the green marble (inside, no highlight)", frame)
                 if box:
