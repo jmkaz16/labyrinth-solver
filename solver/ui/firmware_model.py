@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import random
 import re
+from pathlib import Path
 
-MAX_TILT = 40           # firmware/include/config.h
+# read from the firmware, so that the 3D view is right when the limit changes
+_CONFIG = Path(__file__).resolve().parents[2] / "firmware" / "include" / "config.h"
+MAX_TILT = int(re.search(r"^#define MAX_TILT (\d+)", _CONFIG.read_text(encoding="utf-8"), re.M)[1])
 SEQ_DELAY_S = 0.2
 
 POSES = {
@@ -44,6 +47,35 @@ def shift_pose(pitch: int, roll: int) -> tuple[float, ...]:
     return _around_90(-p - r, -p, -p + r, p + r, p, p - r)
 
 
+def gamepad_pose(tilt_pitch=0.0, tilt_roll=0.0, move_pitch=0.0, move_roll=0.0, turn=0.0,
+                 height=0.0) -> tuple[float, ...]:
+    """Stewart::poseSmooth: everything at once, scaled down if a servo passes MAX_TILT."""
+    p, r, mp, mr = _scale(tilt_pitch), _scale(tilt_roll), -_scale(move_pitch), _scale(move_roll)
+    t, h = _scale(turn), _scale(height)
+    d = (p + r - mp - mr + t + h, p - r - mp + t - h, -p + r - mp + mr + t + h,
+         p + r + mp + mr + t - h, -p - r + mp + t + h, -p + r + mp - mr + t - h)
+    k = MAX_TILT / max(MAX_TILT, *(abs(v) for v in d))
+    return _around_90(*(k * v for v in d))
+
+
+# bits of the buttons sent by the ESP32, same order as GamepadButton in firmware/include/gamepad.h
+PAD_BUTTONS = ("cross", "circle", "square", "triangle", "l1", "r1", "l3", "r3",
+               "up", "right", "down", "left", "start", "select", "ps")
+
+
+def parse_gamepad(line: str) -> dict | None:
+    """'@link,level,buttons,lx,ly,rx,ry,l2,r2,pitch,roll,s1..s6' -> dict (None if it is not valid)."""
+    try:
+        v = [int(x) for x in line[1:].split(",")]
+    except ValueError:
+        return None
+    if not line.startswith("@") or len(v) != 17:
+        return None
+    return dict(link=bool(v[0]), level=v[1], buttons=[n for i, n in enumerate(PAD_BUTTONS) if v[2] >> i & 1],
+                left=[v[3], v[4]], right=[v[5], v[6]], l2=v[7], r2=v[8], units=(v[9], v[10]),
+                servos=None if v[11] < 0 else tuple(float(a) for a in v[11:]))
+
+
 def platform_pose(x: int, y: int) -> tuple[float, ...]:
     hi, lo = (lambda v: 120 <= v <= 180), (lambda v: 0 <= v <= 60)
     for letter, hit in (("1", hi(x) and hi(y)), ("2", hi(x) and lo(y)), ("3", lo(x) and lo(y)),
@@ -68,6 +100,14 @@ class ServoModel:
         line = line.strip()
         self._steps, self.known = [], True
         if line == "?":
+            return True
+        if line == "G1":                    # from here on the ESP32 reports the servos itself
+            self.angles, self.units = tuple(float(a) for a in POSES["H"]), (0, 0)
+            return True
+        if line == "G0":
+            if self.angles is not None:
+                self.angles = tuple(float(a) for a in POSES["H"])
+            self.units = (0, 0)
             return True
         if line == "X":
             self.angles, self.units = None, (0, 0)

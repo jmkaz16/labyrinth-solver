@@ -1,6 +1,7 @@
 // Platform screen: manual control of the Stewart platform with its 3D model in the centre.
 import { $, $$, esc, html, store, live, onLive, send } from "./core.js";
 import { PlatformScene } from "./scene.js";
+import { gamepad } from "./gamepad.js";
 
 const scene = new PlatformScene($("#scene"), { distance: 0.78 });
 export const move = (kind, args) => send("move", { kind, args });
@@ -70,7 +71,7 @@ $("#views").onclick = (e) => { if (e.target.dataset.v) scene.view(e.target.datas
 const KEYS = { ArrowUp: "f", ArrowDown: "b", ArrowLeft: "l", ArrowRight: "r", w: "F", s: "B", a: "L", d: "R", " ": "H", x: "X" };
 document.addEventListener("keydown", (e) => {
   if (document.body.dataset.screen !== "platform" || $("#dialog").open || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
-  if (e.target.closest("input, select")) return;        // arrows move the slider that has the focus
+  if (live.fast?.pad || e.target.closest("input, select")) return;        // arrows move the slider that has the focus
   const c = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (c) { e.preventDefault(); raw(c); resetSliders(); }
 });
@@ -79,6 +80,7 @@ onLive((f, s, slow) => {
   scene.active = document.body.dataset.screen === "platform";
   if (!scene.active) return;
   scene.set(f.servos ?? scene.angles, null);
+  gamepad(f.pad);
   html($("#readout"), `<div><b>${f.tilt[0].toFixed(1)}°</b>roll, right side down</div><div><b>${f.tilt[1].toFixed(1)}°</b>pitch, door d down</div>`);
   if (f.servos) servo.forEach((i, k) => {
     if (document.activeElement === i && performance.now() - (i.touched ?? 0) < 1200) return;
@@ -88,7 +90,7 @@ onLive((f, s, slow) => {
   if (!slow) return;
   $$("[data-axis]").forEach(label);
   const l = s.link;
-  html($("#scene-state"), `<i class="dot ${l.real ? l.ready ? "ok" : "" : "warn"}"></i>${!l.ready ? "Arduino starting…" : l.real ? `Moving the real platform (${esc(l.name)})` : "Simulated: nothing moves"}`);
+  html($("#scene-state"), `<i class="dot ${l.real ? l.ready ? "ok" : "" : "warn"}"></i>${!l.ready ? "Board starting…" : l.real ? `Moving the real platform (${esc(l.name)})` : "Simulated: nothing moves"}`);
   html($("#servo-sum"), l.released ? "released" : f.servos_known ? "degrees" : "random, approximate");
   const c = $("#console"), end = c.scrollHeight - c.scrollTop - c.clientHeight < 30;
   if (html(c, l.lines.map((x) => `<div class="${x[0] === ">" ? "tx" : ""}">${esc(x)}</div>`).join("")) && end) c.scrollTop = c.scrollHeight;

@@ -12,6 +12,16 @@
 
 #define BAUD_RATE 115200
 
+// ---- I2C pins ---------------------------------------------------------------
+// Arduino UNO configuration
+// #define SDA_PIN A4
+// #define SCL_PIN A5
+// ESP32 configuration
+#if defined(ESP32)
+#define SDA_PIN 21
+#define SCL_PIN 22
+#endif
+
 // ---- PCA9685 module ---------------------------------------------------------
 #define PCA9685_ADDR 0x40          // default I2C address
 #define PCA9685_OSC_HZ 27000000UL  // internal oscillator (typical value)

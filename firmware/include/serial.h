@@ -15,13 +15,13 @@ void serialInit(long baudRate);
 
 // Returns true when a full line is ready; 'line' points to it (without the
 // line ending) until the next call. Never blocks.
-bool serialReadLine(char *&line);
+bool serialReadLine(char*& line);
 
 // Reads up to 'maxN' comma-separated numbers (decimals accepted, rounded).
 // Returns how many were read, or 0 if something is not a number.
-uint8_t serialParseNumbers(const char *s, int *out, uint8_t maxN);
+uint8_t serialParseNumbers(const char* s, int* out, uint8_t maxN);
 
-void serialSendAck();                                   // "K\n"
-void serialSendError(const __FlashStringHelper *msg);   // "E,<msg>\n"
+void serialSendAck();                                  // "K\n"
+void serialSendError(const __FlashStringHelper* msg);  // "E,<msg>\n"
 
 #endif

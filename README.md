@@ -25,6 +25,32 @@ python solver/gui.py --demo     # the same without camera or Arduino
 
 See [docs/gui.md](docs/gui.md). `python solver/main.py` plays without the interface.
 
+## PS3 gamepad
+
+With the ESP32 the platform can also be moved by hand with a PS3 controller, over Bluetooth.
+
+![Controls of the PS3 gamepad](solver/ui/web/img/gamepad.svg)
+
+| Control | Action |
+| :--- | :--- |
+| Left stick | Tilt; released, the platform goes back to flat |
+| Right stick | Shift |
+| L2 / R2 | Turn left / right, proportional |
+| L1 / R1 | Lower / raise while pressed |
+| D-pad | Fine tilt |
+| ✕ ○ □ △ | Sequences: cross, circle, square, tilt around |
+| L3 / R3 (press the stick) | Less / more sensitivity: gentle, normal, full |
+| START | Flat and centred; it also powers released servos |
+| SELECT (hold 1 s) | Release the servos |
+
+1. Upload the firmware to the ESP32: `pio run -d firmware -e esp32dev -t upload`.
+2. Open the interface, choose the port and go to **Platform**.
+3. Press **Connect the gamepad** and then the PS button of the controller.
+
+If the button is not pressed, everything works as always. The controller looks for the Bluetooth address
+`GAMEPAD_MAC` of [gamepad.h](firmware/include/gamepad.h); another controller has to be paired to it once by
+USB with SixaxisPairTool. More in [docs/gui.md](docs/gui.md#ps3-gamepad).
+
 ## Team Members
 
 - **Catalina Morán** – Project Manager ([@keta-mc](https://github.com/keta-mc))

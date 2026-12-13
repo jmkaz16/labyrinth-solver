@@ -35,6 +35,7 @@
 //    P<x>,<y>            movePlatform(x, y)         (0..180)
 //    J<n>,<angle>        move only servo n (1-6) to an angle (0..180)
 //    X                   release all servos (no signal)
+//    G1 / G0             PS3 gamepad on / off (only ESP32, see gamepad.h)
 //    ?                   show state, current angles and this help
 //
 //  Replies: "K" = done, "E,<reason>" = error, "# ..." = information.
@@ -44,6 +45,7 @@
 //
 //    IDLE       after boot or X: servos limp (no signal) until a command.
 //    MANUAL     letter / I / M / P / J commands (Serial Monitor, GUI). No watchdog.
+//    GAMEPAD    G1: the PS3 gamepad moves the platform, until G0 or any other command.
 //    STREAMING  <pitch,roll> frames from the PC: tiltSmooth + "K". Watchdog on.
 //    LEVELING   a <0,0> frame arrived while the board was tilted (END_GAME):
 //               smooth, non-blocking ramp to flat. Any other frame cancels it.
@@ -62,12 +64,15 @@
 #include <Wire.h>
 
 #include "config.h"
+#ifdef ESP32
+#include "gamepad.h"
+#endif
 #include "serial.h"
 #include "stewart.h"
 
 Stewart platform;
 
-enum State : uint8_t { STATE_IDLE, STATE_MANUAL, STATE_STREAMING, STATE_LEVELING, STATE_FAILSAFE };
+enum State : uint8_t { STATE_IDLE, STATE_MANUAL, STATE_STREAMING, STATE_LEVELING, STATE_FAILSAFE, STATE_GAMEPAD };
 State state = STATE_IDLE;
 
 int curPitch = 0, curRoll = 0;  // last tilt applied in frame mode (units)
@@ -90,6 +95,8 @@ const __FlashStringHelper* stateName(State s) {
             return F("LEVELING");
         case STATE_FAILSAFE:
             return F("FAILSAFE");
+        case STATE_GAMEPAD:
+            return F("GAMEPAD");
     }
     return F("?");
 }
@@ -164,7 +171,7 @@ void printHelp() {
     Serial.println(F("# o circle  O tilt-rotation  m startup  z random  X release"));
     Serial.println(
         F("# <p,r> control with watchdog  I<p>,<r> tilt  M<p>,<r> displace (moveSmooth)  P<x>,<y> movePlatform"));
-    Serial.println(F("# J<n>,<ang> single servo"));
+    Serial.println(F("# J<n>,<ang> single servo  G1/G0 PS3 gamepad on/off (ESP32)"));
 }
 
 void printStatus() {
@@ -330,6 +337,28 @@ void handleLine(char* line) {
             }
             platform.writeServo(v[0], v[1]);
             break;
+        case 'G':
+#ifdef ESP32
+            if (serialParseNumbers(line + 1, v, 1) != 1 || v[0] < 0 || v[0] > 1) {
+                serialSendError(F("usage: G1 or G0"));
+                return;
+            }
+            if (v[0] == 1) {
+                if (!gamepadStart(platform)) {
+                    serialSendError(F("Bluetooth did not start"));
+                    return;
+                }
+                state = STATE_GAMEPAD;
+                curPitch = curRoll = 0;
+                serialSendAck();
+                return;
+            }
+            if (state == STATE_GAMEPAD) gamepadStop(platform);
+            break;
+#else
+            serialSendError(F("the gamepad needs an ESP32"));
+            return;
+#endif
         default:
             serialSendError(F("unknown command (send ? for help)"));
             return;
@@ -340,6 +369,9 @@ void handleLine(char* line) {
 
 void setup() {
     serialInit(BAUD_RATE);
+#if defined(ESP32)
+    Wire.setPins(SDA_PIN, SCL_PIN);
+#endif
     Wire.begin();
     platform.init();
     Serial.println(F("# Stewart ready (PCA9685). Servos limp until the first command."));
@@ -351,4 +383,7 @@ void loop() {
     while (serialReadLine(line)) handleLine(line);
     checkWatchdog();
     updateRamp();
+#ifdef ESP32
+    if (state == STATE_GAMEPAD) gamepadUpdate(platform);
+#endif
 }

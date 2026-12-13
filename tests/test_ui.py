@@ -24,11 +24,12 @@ class TestFirmwareModel(unittest.TestCase):
     def test_flat_and_limits(self):
         self.assertEqual(fm.tilt_pose(0, 0), (90,) * 6)
         for pose in (fm.tilt_pose(90, 90), fm.shift_pose(-90, 90), fm.tilt_pose(500, -500)):
-            self.assertTrue(all(50 <= a <= 130 for a in pose))
+            self.assertTrue(all(90 - fm.MAX_TILT <= a <= 90 + fm.MAX_TILT for a in pose))
 
     def test_tilt_mixing(self):
-        self.assertEqual(fm.tilt_pose(90, 0), (130, 130, 50, 130, 50, 50))
-        self.assertEqual(fm.tilt_pose(0, 90), (130, 50, 130, 130, 50, 130))
+        lo, hi = 90 - fm.MAX_TILT, 90 + fm.MAX_TILT
+        self.assertEqual(fm.tilt_pose(90, 0), (hi, hi, lo, hi, lo, lo))
+        self.assertEqual(fm.tilt_pose(0, 90), (hi, lo, hi, hi, lo, hi))
 
     def test_commands(self):
         m = fm.ServoModel()
@@ -60,6 +61,33 @@ class TestFirmwareModel(unittest.TestCase):
             body = source.split(f"void Stewart::{name}()")[1].split("\n}")[0]
             found = dict(re.findall(r"Servo(\d)\.write\((\d+)\)", body))
             self.assertEqual(tuple(int(found[str(n)]) for n in range(1, 7)), fm.POSES[letter], name)
+
+
+    def test_gamepad_mixing(self):
+        """Stewart::poseSmooth: each axis alone is the pose of its own command, together they never saturate."""
+        self.assertEqual(fm.gamepad_pose(45, -30), fm.tilt_pose(45, -30))
+        self.assertEqual(fm.gamepad_pose(0, 0, -20, 50), fm.shift_pose(-20, 50))
+        source = (REPO / "firmware" / "src" / "stewart.cpp").read_text(encoding="utf-8")
+        table = re.search(r"long d\[6\] = \{(.*?)\};", source, re.S)[1].replace("(long)", "")
+        for axes in ((60, 0, 0, 0, 0, 0), (0, 60, 0, 0, 0, 0), (0, 0, 60, 0, 0, 0), (0, 0, 0, 60, 0, 0),
+                     (0, 0, 0, 0, 60, 0), (0, 0, 0, 0, 0, 60), (10, -20, 15, 5, -12, 8)):
+            dP, dR, mP, mR, t, h = (v * fm.MAX_TILT / 90 for v in axes)
+            d = eval(f"[{table}]", {}, dict(dP=dP, dR=dR, mP=-mP, mR=mR, t=t, h=h))
+            for a, b in zip(fm.gamepad_pose(*axes), d):
+                self.assertAlmostEqual(a, 90 + b)
+        full = fm.gamepad_pose(90, 90, 90, 90, 90, 90)
+        self.assertTrue(all(abs(a - 90) <= fm.MAX_TILT + 0.01 for a in full))
+
+    def test_gamepad_report(self):
+        header = (REPO / "firmware" / "include" / "gamepad.h").read_text(encoding="utf-8")
+        names = re.findall(r"PAD_(\w+)", header.split("enum GamepadButton")[1].split("}")[0])
+        self.assertEqual(tuple(n.lower() for n in names), fm.PAD_BUTTONS)
+        r = fm.parse_gamepad("@1,2,33,-5,0,0,7,0,255,-3,4,90,90,90,90,90,91")
+        self.assertEqual((r["link"], r["level"], r["buttons"], r["r2"], r["units"]), (True, 2, ["cross", "r1"], 255, (-3, 4)))
+        self.assertEqual(r["servos"][5], 91)
+        self.assertIsNone(fm.parse_gamepad("@1,2,0,0,0,0,0,0,0,0,0,-1,-1,-1,-1,-1,-1")["servos"])
+        for wrong in ("@", "@1,2", "@1,2,x,0,0,0,0,0,0,0,0,90,90,90,90,90,90", "K"):
+            self.assertIsNone(fm.parse_gamepad(wrong))
 
 
 class TestLink(unittest.TestCase):
@@ -104,6 +132,26 @@ class TestLink(unittest.TestCase):
             self.link.poll()
             time.sleep(0.002)
         self.assertIsNone(self.link.servos())
+
+    def test_gamepad_takes_and_gives_back_the_control(self):
+        self.link.gamepad(True)
+        self.run_until(lambda: self.link.pad and self.link.pad["link"])
+        self.assertTrue(self.link.pad_on)
+        self.assertFalse(any(line.startswith("@") for line in self.link.lines))
+        self.run_until(lambda: self.link.units != (0, 0))     # the 3D view follows the gamepad
+        self.link.level()                                     # STOP
+        self.run_until(lambda: not self.link.pad_on and self.link.idle)
+        self.assertIsNone(self.link.pad)
+        self.assertEqual(self.link.servos(), (90.0,) * 6)
+        self.assertEqual([x for x in self.link.lines if x[0] == ">"], ["> G1", "> G0"])
+
+    def test_a_board_without_gamepad(self):
+        self.link.gamepad(True)
+        self.run_until(lambda: self.link.pad_starting and not self.link._jobs)
+        self.link.bridge.poll_rx = lambda: ["E,the gamepad needs an ESP32"]
+        self.link.poll()
+        self.assertFalse(self.link.pad_on or self.link.pad_starting)
+        self.assertEqual(self.link.pad_error, "the gamepad needs an ESP32")
 
     def test_reply_time_is_measured(self):
         self.link.submit("raw", ["?"])
