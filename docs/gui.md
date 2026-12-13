@@ -20,7 +20,7 @@ but only one program can use the port and the camera at a time.
 | Screen | What it does |
 |---|---|
 | **Play** | Select (finger or click) and Tour. Live board with the marble, route and doors, leg times, 3D twin and charts. |
-| **Setup** | Connect, board guide, orientation, map and pre-flight check, in order. |
+| **Setup** | Connect, board guide, orientation, map and pre-flight check, in order. Optional, in the corner: calibrate the colours (same tool as in Lab). |
 | **Versus** | A person against the time of the machine, on the real platform or in the simulation. |
 | **Platform** | Manual control with the 3D model: tilt, shift, turn, positions, sequences, sliders, single servos, console. |
 | **Lab** | Pre-flight check, tests, tools, settings, past runs with replay and CSV. |

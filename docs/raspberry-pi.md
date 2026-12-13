@@ -53,7 +53,7 @@ journalctl -u labyrinth -f                        # messages
 ## What needs a PC
 
 `solver/main.py`, `tools/stewart_gui.py`, the live tests with windows and the tools of Lab that open a window
-(finger selector, marble tracker, colour ranges, lens calibration) need a screen. In Lab they are disabled.
+(finger selector, marble tracker, colour ranges, lens calibration) need a screen. In Lab and Setup they are disabled.
 Calibrate colours and lens on a PC with the same camera and copy `config/settings.yaml`.
 
 ## If something fails

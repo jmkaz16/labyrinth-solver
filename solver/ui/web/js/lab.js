@@ -11,16 +11,16 @@ const TOOLS = [["fingers", "Finger selector"], ["tracker", "Marble tracker"], ["
 $("#tools").innerHTML = TOOLS.map(([id, n]) => `<button data-job="${id}">${n}</button>`).join("");
 $("#tests").innerHTML = TESTS.map((t) => `<div class="test"><b>${t.name}</b><button class="btn ghost" data-job="${t.id}">Run</button><p>${t.text}</p><div class="out" id="out-${t.id}"></div></div>`).join("");
 
-$("#lab").addEventListener("click", async (e) => {
-  const id = e.target.closest("[data-job]")?.dataset.job;
-  if (!id) return;
+$("#lab").addEventListener("click", (e) => { const id = e.target.closest("[data-job]")?.dataset.job; if (id) launch(id); });
+/** Runs a test or a tool, or closes it if it is open. Setup uses it too. */
+export async function launch(id) {
   if (live.slow?.job?.running && live.slow.job.name === id) { send("stop_job"); return; }
   if (id === "degrees") { degrees(); return; }
   const t = TESTS.find((x) => x.id === id);
   if (t?.moves && !await ask({ title: "This test <em>moves</em> the platform", text: t.moves, yes: "Run the test" })) return;
-  if (["colors", "lens"].includes(id) && !await ask({ title: "Open the <em>tool</em>?", text: "It uses its own window and takes the camera until you close it. If you save there, settings.yaml changes for everybody.", yes: "Open" })) return;
+  if (["colors", "lens"].includes(id) && !await ask({ title: "Open the <em>tool</em>?", text: "It uses its own window and takes the camera until you close it. If you save there, settings.yaml changes for everybody." + (id === "colors" ? " The board has to be placed and the map built again afterwards, so do it before the other steps." : ""), yes: "Open" })) return;
   send("job", { name: id });
-});
+}
 
 /** Same procedure as tests/test_units_per_deg.py, with the 3D view showing what should happen. */
 async function degrees() {

@@ -2,7 +2,7 @@
 import { $, $$, esc, html, store, live, onLive, connect, send, toast, ask, beep, confetti, Chart } from "./core.js";
 import { PlatformScene } from "./scene.js";
 import "./platform.js";
-import { labShown } from "./lab.js";
+import { labShown, launch } from "./lab.js";
 import { versusShown, versusTwin } from "./versus.js";
 
 const twin = new PlatformScene($("#twin"), { controls: true, distance: 0.6 });
@@ -201,7 +201,10 @@ function setup(f, s, slow) {
     if (src && img.getAttribute("src") !== src) img.src = src;
     img.hidden = !src;
   }
-  html($("#setup-empty"), live.image ? "" : '<h2>Connect the <em>camera</em></h2><p>The board appears here.</p>');
+  const tool = s.job?.running && s.job.name === "colors", colors = $("#setup-colors");
+  html(colors, tool ? "Close colours" : "Calibrate colours"); colors.disabled = !s.windows;
+  colors.title = s.windows ? "Optional: only if the board or the marble are not seen well" : "Not available: the computer that runs the program has no screen";
+  html($("#setup-empty"), live.image ? "" : tool ? '<h2>Calibrating <em>colours</em></h2><p>The tool is open in its own window. The camera comes back here when you close it.</p>' : '<h2>Connect the <em>camera</em></h2><p>The board appears here.</p>');
   $("#setup-empty").hidden = !!live.image;
   html($("#setup-note"), guide ? guide.ready ? "The board is in place" : guide.found ? `Corner error ${guide.error} px · size ${guide.scale} %` : "" : map ? "Red: where the centre of the marble cannot be" : now === 3 ? "Looking for the 3 doors…" : "");
   if (!slow && !guide) return;
@@ -218,6 +221,7 @@ function setup(f, s, slow) {
     step(5, "Ready", `<div class="checks">${checkList(s.checks)}</div><div class="row"><button class="btn" data-go="play">Play</button><button class="btn ghost" data-do="map">Build again</button><button class="btn ghost" data-do="guide">Place again</button></div>`),
   ].join(""));
 }
+$("#setup-colors").onclick = (e) => { e.target.blur(); launch("colors"); };
 $("#steps").addEventListener("click", (e) => {
   const c = e.target.closest("[data-cam]"), p = e.target.closest("[data-port]");
   if (c) send("camera", { id: +c.dataset.cam });
