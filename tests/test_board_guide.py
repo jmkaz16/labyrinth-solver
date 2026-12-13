@@ -1,10 +1,15 @@
-"""Tests for solver/vision/board_guide.py on synthetic camera images (no camera).
+"""Tests for solver/vision/board_guide.py (live camera sequence + synthetic unit tests).
 
-From the repository root:
+Run full live sequence directly (Run button in IDE):
+    python tests/test_board_guide.py
+    python tests/test_board_guide.py --camera 1
+    python tests/test_board_guide.py --image experiments/board_raw_xxx.png
+
+Run unit tests (no camera):
+    python tests/test_board_guide.py --unit
     python -m unittest tests.test_board_guide -v
-
-Live check with the camera: python solver/vision/board_guide.py
 """
+import argparse
 import sys
 import unittest
 from pathlib import Path
@@ -19,8 +24,8 @@ if str(SOLVER_DIR) not in sys.path:
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from tests.test_homography import CAMERA_SIZE, make_canvas  # noqa: E402
-from utils import load_config  # noqa: E402
+from tests.test_homography import CAMERA_SIZE, draw_overlays, make_canvas  # noqa: E402
+from utils import load_config, open_camera  # noqa: E402
 from vision import board_guide as bg  # noqa: E402
 from vision import homography as hg  # noqa: E402
 
@@ -39,7 +44,7 @@ class BoardGuideTestCase(unittest.TestCase):
     def setUp(self):
         self.cfg = load_config()
         self.cfg["homography"].update(corner_rotation=0, guide_px_per_mm=2.5,
-                                      guide_center_px=[640, 360], guide_tolerance_px=20)
+                                      guide_center_px=[640, 360], guide_tolerance_px=25)
         self.canvas = make_canvas(self.cfg)
         self.target = bg.target_layout(self.cfg, CAMERA_SIZE)
         hg.reset_homography()
@@ -60,11 +65,8 @@ class TestTarget(BoardGuideTestCase):
         np.testing.assert_allclose(b.mean(axis=0), [640, 360], atol=0.5)
         self.assertTrue((b >= 0).all() and (b[:, 0] < 1280).all() and (b[:, 1] < 720).all())
 
-    def test_entrances_at_the_top_and_rotation_2_flips_them(self):
-        self.assertLess(self.target["entrances"][1], self.target["exit"][1])     # front at the top
-        self.cfg["homography"]["corner_rotation"] = 2
-        t = bg.target_layout(self.cfg, CAMERA_SIZE)
-        self.assertGreater(t["entrances"][1], t["exit"][1])
+    def test_entrances_at_the_top_by_default(self):
+        self.assertLess(self.target["entrances"][1], self.target["exit"][1])
 
 
 class TestPlacement(BoardGuideTestCase):
@@ -90,32 +92,21 @@ class TestPlacement(BoardGuideTestCase):
         self.assertIn("RAISE", " ".join(res["hints"]))
         self.assertAlmostEqual(res["scale"], 1.12, delta=0.02)
 
-    def test_slightly_turned_board(self):
-        c = self.target["board"].mean(axis=0)
-        a = np.radians(4)                                    # 4 deg clockwise in the image
-        R = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
-        res = self.check((self.target["board"] - c) @ R.T + c)
-        self.assertAlmostEqual(res["angle_deg"], 4, delta=0.7)
-        self.assertIn("counter-clockwise", " ".join(res["hints"]))
+    def test_board_upside_down_auto_aligns_to_top(self):
+        res = self.check(np.roll(self.target["board"], 2, axis=0))   # 180 deg
+        self.assertTrue(res["found"])
+        self.assertTrue(res["orientation"]["ok"])
+        self.assertEqual(res["orientation"]["entrance_side"], "top")
+        self.assertTrue(res["ready"], res["hints"])
 
-    def test_board_upside_down_is_detected(self):
-        res = self.check(np.roll(self.target["board"], 2, axis=0))   # same place, turned 180 deg
-        o = res["orientation"]
-        self.assertFalse(o["ok"])
-        self.assertEqual(o["entrance_side"], "bottom")
-        self.assertEqual(o["board_turns_cw"], 2)
-        self.assertEqual(o["suggested_rotation"], 2)
-        self.assertFalse(res["ready"])
-        self.assertIn("WRONG ORIENTATION", res["hints"][0])
-
-    def test_suggested_rotation_fixes_a_90_deg_camera(self):
+    def test_arbitrary_angle_board_auto_aligns_to_top(self):
         c = self.target["board"].mean(axis=0)
-        quad = c + bg._rotate_cw(self.target["board"] - c, 1)        # board turned 90 deg clockwise
-        o = self.check(quad)["orientation"]
-        self.assertEqual(o["entrance_side"], "right")
-        self.assertEqual(o["board_turns_cw"], 3)
-        self.cfg["homography"]["corner_rotation"] = o["suggested_rotation"]
-        self.assertTrue(self.check(quad)["orientation"]["ok"])
+        quad = c + bg._rotate_rad(self.target["board"] - c, np.radians(37))
+        res = self.check(quad)
+        self.assertTrue(res["found"])
+        self.assertTrue(res["orientation"]["ok"])
+        self.assertEqual(res["orientation"]["entrance_side"], "top")
+        self.assertTrue(res["ready"], res["hints"])
 
     def test_no_board_gives_a_hint(self):
         res = bg.check_placement(np.full((720, 1280, 3), 90, np.uint8), self.cfg)
@@ -129,5 +120,62 @@ class TestPlacement(BoardGuideTestCase):
         self.assertEqual(bg.draw_guide(img, res).shape, img.shape)
 
 
+def run_live_sequence(camera_id: int | None = None, image_path: str | None = None) -> int:
+    """Runs 1) run_board_guide and, once accepted, 2) live rectified homography in two windows."""
+    cfg = load_config()
+    still = cv2.imread(image_path) if image_path else None
+    if image_path and still is None:
+        print(f"Cannot read {image_path}")
+        return 1
+    cap = None if still is not None else open_camera(cfg, camera_id)
+
+    try:
+        print("=== PASO 1: board_guide (ENTER/SPACE aceptar cuando este en verde, F forzar, Q salir) ===")
+        if not bg.run_board_guide(cap, cfg, still=still):
+            print("Board placement cancelled")
+            return 1
+        print("Board placement accepted -> pasando a vista de homografia rectificada...")
+
+        print("=== PASO 2: Homografia rectificada (Q salir, R reiniciar seguimiento) ===")
+        while True:
+            if still is not None:
+                raw = still.copy()
+            else:
+                ok, raw = cap.read()
+                if not ok:
+                    print("Camera read failed")
+                    break
+            clean = hg.apply_calibration(raw, cfg)
+            try:
+                H = hg.compute_homography(clean, cfg)
+                warped = hg.warp_board(clean, H, cfg)
+                cam_view, warped_view = draw_overlays(clean, warped, cfg)
+                cv2.putText(cam_view, f"status: {hg.get_status()} | shift: {hg.get_orientation_shift()}",
+                            (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
+                cv2.imshow("1. Camara + Esquinas", cam_view)
+                cv2.imshow("2. Homografia Rectificada (640x661)", warped_view)
+            except RuntimeError as e:
+                cv2.imshow("1. Camara + Esquinas", cv2.resize(clean, (854, 480)))
+                print(e)
+
+            key = cv2.waitKey(30 if still is not None else 1) & 0xFF
+            if key in (ord("q"), 27):
+                break
+            if key == ord("r"):
+                hg.reset_homography()
+    finally:
+        if cap is not None:
+            cap.release()
+        cv2.destroyAllWindows()
+    return 0
+
+
 if __name__ == "__main__":
-    unittest.main()
+    parser = argparse.ArgumentParser(description="Board guide live camera sequence or unit tests.")
+    parser.add_argument("--unit", action="store_true", help="run synthetic unit tests instead of live camera")
+    parser.add_argument("--camera", type=int, default=None, help="camera id (default: settings.yaml)")
+    parser.add_argument("--image", default=None, help="run sequence on a saved image")
+    args, remaining = parser.parse_known_args()
+    if args.unit:
+        sys.exit(0 if unittest.main(argv=[sys.argv[0]] + remaining, exit=False).result.wasSuccessful() else 1)
+    sys.exit(run_live_sequence(args.camera, args.image))

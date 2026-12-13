@@ -1,19 +1,15 @@
 """Tests for solver/vision/homography.py (red-corner homography, no ArUco).
 
-From the repository root:
+Run live camera check directly (Run button in IDE):
+    python tests/test_homography.py
+    python tests/test_homography.py --camera 1
+    python tests/test_homography.py --image experiments/board.png
 
-  Unit tests on synthetic images (no camera):
-      python -m unittest tests.test_homography -v
+Run unit tests on synthetic images (no camera):
+    python tests/test_homography.py --unit
+    python -m unittest tests.test_homography -v
 
-  Live test with the real camera and board:
-      python tests/test_homography.py --live                 # camera id from settings.yaml
-      python tests/test_homography.py --live --camera 0
-      python tests/test_homography.py --image experiments/board.png   # a saved photo
-
-  Live window keys:  q quit   r reset tracking   s save raw + rectified frame to experiments/
-  Left: camera image with the 4 corners found (TL in yellow). Right: rectified canvas with the
-  expected red rectangle (green outline) and a 20 mm grid. The red walls must sit on the green
-  outline and must not move when the platform tilts.
+Live window keys:  q quit   r reset tracking   s save raw + rectified frame to experiments/
 """
 import argparse
 import sys
@@ -90,7 +86,7 @@ class HomographyTestCase(unittest.TestCase):
 
     def setUp(self):
         self.cfg = load_config()
-        self.cfg["homography"]["corner_rotation"] = 0   # synthetic camera is not rotated
+        self.cfg["homography"]["corner_rotation"] = 0
         self.canvas = make_canvas(self.cfg)
         hg.reset_homography()
 
@@ -124,12 +120,26 @@ class TestFullSearch(HomographyTestCase):
               (cv2.dilate(red_seen.astype(np.uint8), k) | cv2.dilate(red_true.astype(np.uint8), k)).sum()
         self.assertGreater(iou, 0.9)
 
-    def test_camera_rotated_90_with_corner_rotation(self):
+    def test_camera_rotated_90_auto_orients(self):
         quad = np.roll(BASE_QUAD, -1, axis=0)    # canvas TL lands at the image top-right (90 deg)
         img, H_true = camera_view(self.canvas, quad)
-        self.cfg["homography"]["corner_rotation"] = 1
         hg.compute_homography(img, self.cfg)
+        self.assertEqual(hg.get_orientation_shift(), 1)
         self.assertCornersClose(hg.get_last_corners(), true_corners(self.cfg, H_true))
+
+    def test_arbitrary_angle_auto_orients(self):
+        c = BASE_QUAD.mean(axis=0)
+        a = np.radians(35)
+        R = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+        quad = (BASE_QUAD - c) @ R.T + c
+        img, _ = camera_view(self.canvas, quad)
+        warped = hg.warp_board(img, hg.compute_homography(img, self.cfg), self.cfg)
+        red_seen = hg._red_mask(warped, self.cfg) > 0
+        red_true = hg._red_mask(self.canvas, self.cfg) > 0
+        k = np.ones((5, 5), np.uint8)
+        iou = (cv2.dilate(red_seen.astype(np.uint8), k) & cv2.dilate(red_true.astype(np.uint8), k)).sum() / \
+              (cv2.dilate(red_seen.astype(np.uint8), k) | cv2.dilate(red_true.astype(np.uint8), k)).sum()
+        self.assertGreater(iou, 0.9)
 
     def test_no_red_raises(self):
         with self.assertRaises(RuntimeError):
@@ -181,7 +191,8 @@ class TestTracking(HomographyTestCase):
 
 
 # --------------------------------------------------------------------------- live test
-def draw_overlays(img: np.ndarray, warped: np.ndarray, cfg: dict) -> np.ndarray:
+def draw_overlays(img: np.ndarray, warped: np.ndarray, cfg: dict) -> tuple[np.ndarray, np.ndarray]:
+    """Returns (camera_view, warped_view) as two separate images so both fit on screen."""
     view = img.copy()
     corners = hg.get_last_corners()
     if corners is not None:
@@ -199,9 +210,9 @@ def draw_overlays(img: np.ndarray, warped: np.ndarray, cfg: dict) -> np.ndarray:
     for k in range(int(w.shape[0] / step) + 1):
         cv2.line(w, (0, int(20 + k * step)), (w.shape[1], int(20 + k * step)), (80, 80, 80), 1)
     cv2.polylines(w, [np.int32(b["red_corner_dst_px"])], True, (0, 255, 0), 1)
-    scale = w.shape[0] / view.shape[0]
-    view = cv2.resize(view, (int(view.shape[1] * scale), w.shape[0]))
-    return np.hstack([view, w])
+
+    cam_small = cv2.resize(view, (854, 480))
+    return cam_small, w
 
 
 def run_live(cfg: dict, camera_id: int | None, image_path: str | None) -> int:
@@ -230,7 +241,7 @@ def run_live(cfg: dict, camera_id: int | None, image_path: str | None) -> int:
                 stats[hg.get_status()] += 1
             except RuntimeError as e:
                 stats["error"] += 1
-                cv2.imshow("homography", frame)
+                cv2.imshow("1. Camara + Esquinas", cv2.resize(frame, (854, 480)))
                 print(e)
                 if (cv2.waitKey(30) & 0xFF) == ord("q"):
                     break
@@ -239,16 +250,17 @@ def run_live(cfg: dict, camera_id: int | None, image_path: str | None) -> int:
             corners = hg.get_last_corners()
             history = (history + [corners])[-JITTER_FRAMES:]
             warped = hg.warp_board(frame, H, cfg)
-            view = draw_overlays(frame, warped, cfg)
+            cam_view, warped_view = draw_overlays(frame, warped, cfg)
             n = sum(stats.values())
             jitter = np.std(np.array(history), axis=0).max() if len(history) > 2 else 0.0
             text = (f"{hg.get_status():7s}  H {np.mean(times[-30:]):.1f} ms  "
                     f"fps {n / (time.monotonic() - t_start):.1f}  jitter {jitter:.2f} px  "
                     f"held {stats['held']} err {stats['error']}")
-            cv2.putText(view, text, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
-            cv2.imshow("homography", view)
+            cv2.putText(cam_view, text, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 2)
+            cv2.imshow("1. Camara + Esquinas", cam_view)
+            cv2.imshow("2. Homografia Rectificada (640x661)", warped_view)
             key = cv2.waitKey(1) & 0xFF
-            if key == ord("q"):
+            if key in (ord("q"), 27):
                 break
             if key == ord("r"):
                 hg.reset_homography()
@@ -277,14 +289,14 @@ def run_live(cfg: dict, camera_id: int | None, image_path: str | None) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Red-corner homography: unit tests or live check.")
-    parser.add_argument("--live", action="store_true", help="run on the camera")
+    parser = argparse.ArgumentParser(description="Red-corner homography: live check or unit tests.")
+    parser.add_argument("--unit", action="store_true", help="run synthetic unit tests instead of live camera")
     parser.add_argument("--camera", type=int, default=None, help="camera id (default: settings.yaml)")
     parser.add_argument("--image", default=None, help="run on a saved image instead of the camera")
-    args = parser.parse_args()
-    if args.live or args.image:
-        return run_live(load_config(), args.camera, args.image)
-    return 0 if unittest.main(argv=[sys.argv[0]], exit=False).result.wasSuccessful() else 1
+    args, remaining = parser.parse_known_args()
+    if args.unit:
+        return 0 if unittest.main(argv=[sys.argv[0]] + remaining, exit=False).result.wasSuccessful() else 1
+    return run_live(load_config(), args.camera, args.image)
 
 
 if __name__ == "__main__":
