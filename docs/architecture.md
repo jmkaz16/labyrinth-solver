@@ -144,6 +144,7 @@ Used in SELECT for `--mode select`. The user points at a door with a finger and 
   | `K\n` | Frame or command done |
   | `E,<reason>\n` | Error (bad format, unknown command) |
   | `# ...\n` | Information (boot, help, watchdog) |
+  | `@...\n` | Gamepad report, 20 per second while it is on (fields in `firmware/include/gamepad.h`) |
 
 - **Flow control (PC):** stop-and-wait. The next frame is sent when `K` arrives or after `serial.timeout_comm` (50 ms). The port is opened with `timeout=0`, so nothing blocks the loop.
 - **Watchdog (Arduino):** if no control frame arrives for `WATCHDOG_TIMEOUT_MS` (250 ms), the platform ramps to flat in `WATCHDOG_RAMP_STEPS × WATCHDOG_RAMP_MS` (10 × 20 ms). The ramp is non-blocking.
@@ -156,6 +157,7 @@ Used in SELECT for `--mode select`. The user points at a door with a finger and 
   | `P<x>,<y>` | `movePlatform` (`0..180`) |
   | `J<n>,<angle>` | Move a single servo |
   | `X` | Release all servos |
+  | `G1` / `G0` | PS3 gamepad on / off (ESP32 only) |
   | `?` | State and help |
   | Single letters | Original moves: `H` home, `f`/`b`/`l`/`r` tilt, `F`/`B`/`L`/`R` move, sequences… |
 
@@ -169,6 +171,7 @@ The PC is the master. The Arduino does not know the game state, only how it is b
 | :--- | :--- | :--- |
 | `IDLE` | boot, or `X` | servos limp until a command |
 | `MANUAL` | letter, `I`, `M`, `P` or `J` command | executes it; no watchdog |
+| `GAMEPAD` | `G1` (ESP32 only) | the PS3 gamepad moves the platform (`firmware/src/gamepad.cpp`) until `G0` or any other command |
 | `STREAMING` | a `<p,r>` frame | `tiltSmooth` and `K`; watchdog on |
 | `LEVELING` | `<0,0>` while the board is tilted | non-blocking ramp to flat, then back to `STREAMING`; any other frame cancels it |
 | `FAILSAFE` | 250 ms without frames in `STREAMING` or `LEVELING` | ramp to flat, `# watchdog ...`, wait; the next frame goes back to `STREAMING` |

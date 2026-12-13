@@ -41,6 +41,21 @@ shift, `Space` home, `X` release.
   for the best times.
 - If the camera stops for 0.6 s during a game, the game ends and the platform is levelled.
 
+## PS3 gamepad
+
+Only with the ESP32 (the Arduino UNO has no Bluetooth and answers with an error). Controls: see the
+[README](../README.md#ps3-gamepad), or **Show the controls** in Platform.
+
+- **Connect the gamepad** sends `G1`. The button says "Press the PS button" until the controller answers.
+  Then the 3D view follows the platform and the drawing lights up what is pressed.
+- While it is on, the controls of the screen are blocked. Press the button again, `STOP` or leave Platform
+  to send `G0`: the platform goes flat and the screen has the control again.
+- If the controller is switched off or lost, the platform goes flat and waits for it.
+- It always starts with the gentle sensitivity (a third of the range). Changes are limited to
+  `GAMEPAD_RATE` units per second, and the servos never pass `MAX_TILT`, except in the sequences, which use
+  the same fixed poses as the buttons of the screen: better without the marble.
+- In demo mode a simulated gamepad moves by itself.
+
 ## Code (`solver/ui/`)
 
 | File | Role |

@@ -65,6 +65,10 @@ class Stewart {
         void tiltSmooth(int pitch, int roll);  // tilts (Tilt* patterns)
         void movePlatform(int x, int y);
 
+        // Everything at once (gamepad), each value in -90..90: tilt, shift, turn (+ = right) and
+        // height (+ = up). If a servo would pass MAX_TILT, the whole pose is scaled down.
+        void poseSmooth(int tiltPitch, int tiltRoll, int movePitch, int moveRoll, int turn, int height);
+
         // Added utilities
         void writeServo(int n, int angle);  // move a single servo (1-6)
         void off();                         // all servos without signal (limp)

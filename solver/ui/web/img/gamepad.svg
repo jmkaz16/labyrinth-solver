@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 500" role="img" aria-labelledby="gp-title" class="gp">
+  <title id="gp-title">PS3 gamepad: left stick tilts, right stick shifts, L2 and R2 turn, L1 and R1 lower and raise, D-pad tilts finely, the four symbols run sequences, START goes flat, SELECT releases the servos</title>
+  <!-- Used by README.md and by the Platform screen of the GUI, which adds the class "on" to the
+       groups with data-k and moves the sticks (js/gamepad.js). -->
+  <style>
+    .gp { font-family: Figtree, "Segoe UI", system-ui, sans-serif; }
+    .gp .paper { fill: #FFFBF6; stroke: #EFE1D3; }
+    .gp .body { fill: #F2CCC3; stroke: #8E1D14; stroke-width: 3; stroke-linejoin: round; }
+    .gp .shine { fill: #FFFBF6; opacity: .5; }
+    .gp .well { fill: #EBB4AA; }
+    .gp .key { fill: #FFFBF6; stroke: #2B1B17; stroke-width: 2.5; stroke-linejoin: round; }
+    .gp .mark { fill: none; stroke: #A6241A; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+    .gp .wire { fill: none; stroke: #5B4740; stroke-width: 1.5; }
+    .gp .pin { fill: #5B4740; }
+    .gp .name { font-size: 18px; font-weight: 700; fill: #2B1B17; }
+    .gp .what { font-size: 16px; font-weight: 400; fill: #5B4740; }
+    .gp .tiny { font-size: 10px; font-weight: 700; fill: #5B4740; text-anchor: middle; letter-spacing: .04em; }
+    .gp .end { text-anchor: end; }
+    .gp .mid { text-anchor: middle; }
+    .gp .on .key { fill: #D2301E; }
+    .gp .on .mark { stroke: #FFFBF6; }
+    .gp .on .name, .gp .on .what { fill: #A6241A; }
+    .gp .on .wire { stroke: #D2301E; stroke-width: 3; }
+    .gp .on .pin { fill: #D2301E; }
+  </style>
+  <rect class="paper" x="1" y="1" width="998" height="498" rx="28"/>
+
+  <!-- triggers, behind the body -->
+  <g data-k="l2"><path class="key" d="M330 124 C330 100 344 90 368 90 S408 98 408 124 Z"/>
+    <path class="wire" d="M336 108 H252"/><circle class="pin" cx="336" cy="108" r="4"/>
+    <text class="name end" x="242" y="104">L2</text><text class="what end" x="242" y="124">Turn left</text></g>
+  <g data-k="r2"><path class="key" d="M670 124 C670 100 656 90 632 90 S592 98 592 124 Z"/>
+    <path class="wire" d="M664 108 H748"/><circle class="pin" cx="664" cy="108" r="4"/>
+    <text class="name" x="758" y="104">R2</text><text class="what" x="758" y="124">Turn right</text></g>
+  <g data-k="l1"><rect class="key" x="322" y="128" width="94" height="30" rx="12"/>
+    <path class="wire" d="M328 143 L290 163 H252"/><circle class="pin" cx="330" cy="143" r="4"/>
+    <text class="name end" x="242" y="160">L1</text><text class="what end" x="242" y="180">Lower</text></g>
+  <g data-k="r1"><rect class="key" x="584" y="128" width="94" height="30" rx="12"/>
+    <path class="wire" d="M672 143 L710 163 H748"/><circle class="pin" cx="670" cy="143" r="4"/>
+    <text class="name" x="758" y="160">R1</text><text class="what" x="758" y="180">Raise</text></g>
+
+  <path class="body" d="M372 150 C400 141 428 146 442 154 L558 154 C572 146 600 141 628 150 C670 162 700 200 716 270 C732 340 738 408 716 438 C694 464 664 448 644 416 C626 386 612 362 590 358 L410 358 C388 362 374 386 356 416 C336 448 306 464 284 438 C262 408 268 340 284 270 C300 200 330 162 372 150 Z"/>
+  <path class="shine" d="M372 160 C398 152 426 156 440 163 L560 163 C574 156 602 152 628 160 C652 168 672 186 686 212 C640 178 590 180 560 182 L440 182 C410 180 360 178 314 212 C328 186 348 168 372 160 Z"/>
+  <circle class="well" cx="365" cy="228" r="52"/><circle class="well" cx="635" cy="228" r="56"/>
+  <circle class="well" cx="435" cy="312" r="39"/><circle class="well" cx="565" cy="312" r="39"/>
+
+  <!-- D-pad: one callout, four keys -->
+  <g data-k="dpad"><path class="wire" d="M322 236 L290 242 H252"/>
+    <text class="name end" x="242" y="239">D-pad</text><text class="what end" x="242" y="259">Fine tilt</text></g>
+  <g data-k="up"><path class="key" d="M353 188 H377 V210 L365 222 L353 210 Z"/></g>
+  <g data-k="down"><path class="key" d="M353 268 H377 V246 L365 234 L353 246 Z"/></g>
+  <g data-k="left"><path class="key" d="M325 216 V240 H347 L359 228 L347 216 Z"/></g>
+  <g data-k="right"><path class="key" d="M405 216 V240 H383 L371 228 L383 216 Z"/></g>
+
+  <!-- symbols -->
+  <g data-k="triangle"><circle class="key" cx="635" cy="194" r="16"/><path class="mark" d="M635 186 L642.5 199 H627.5 Z"/>
+    <path class="wire" d="M651 194 L712 219 H748"/><circle class="pin" cx="651" cy="194" r="3.5"/>
+    <text class="name" x="758" y="225">△ <tspan class="what" font-weight="400">Tilt around</tspan></text></g>
+  <g data-k="circle"><circle class="key" cx="669" cy="228" r="16"/><circle class="mark" cx="669" cy="228" r="7.5"/>
+    <path class="wire" d="M685 230 L722 255 H748"/><circle class="pin" cx="685" cy="230" r="3.5"/>
+    <text class="name" x="758" y="261">○ <tspan class="what" font-weight="400">Circle</tspan></text></g>
+  <g data-k="cross"><circle class="key" cx="635" cy="262" r="16"/><path class="mark" d="M629 256 L641 268 M641 256 L629 268"/>
+    <path class="wire" d="M651 265 L724 291 H748"/><circle class="pin" cx="651" cy="265" r="3.5"/>
+    <text class="name" x="758" y="297">✕ <tspan class="what" font-weight="400">Cross</tspan></text></g>
+  <g data-k="square"><circle class="key" cx="601" cy="228" r="16"/><rect class="mark" x="594.5" y="221.5" width="13" height="13"/>
+    <path class="wire" d="M603 244 L619 290 L722 327 H748"/><circle class="pin" cx="603" cy="244" r="3.5"/>
+    <text class="name" x="758" y="333"><tspan font-size="27" dy="2">□</tspan> <tspan dy="-2" class="what" font-weight="400">Square</tspan></text></g>
+
+  <!-- sticks: the GUI moves .cap -->
+  <g data-k="lstick"><path class="wire" d="M411 334 L290 392 H252"/>
+    <g class="cap"><circle class="key" cx="435" cy="312" r="29"/><circle class="mark" cx="435" cy="312" r="18"/></g>
+    <text class="name end" x="242" y="379">Left stick</text><text class="what end" x="242" y="399">Tilt</text>
+    <text class="what end" x="242" y="421">Press (L3): gentler</text></g>
+  <g data-k="rstick"><path class="wire" d="M589 334 L710 392 H748"/>
+    <g class="cap"><circle class="key" cx="565" cy="312" r="29"/><circle class="mark" cx="565" cy="312" r="18"/></g>
+    <text class="name" x="758" y="379">Right stick</text><text class="what" x="758" y="399">Shift</text>
+    <text class="what" x="758" y="421">Press (R3): stronger</text></g>
+
+  <!-- centre -->
+  <g data-k="select"><rect class="key" x="448" y="216" width="30" height="14" rx="4"/>
+    <path class="wire" d="M463 216 V76"/><circle class="pin" cx="463" cy="216" r="3.5"/>
+    <text class="name end" x="482" y="44">SELECT</text><text class="what end" x="482" y="65">Hold 1 s: release the servos</text></g>
+  <g data-k="start"><path class="key" d="M522 214 L552 223 L522 232 Z"/>
+    <path class="wire" d="M537 218 V76"/><circle class="pin" cx="537" cy="218" r="3.5"/>
+    <text class="name" x="518" y="44">START</text><text class="what" x="518" y="65">Flat and centred</text></g>
+  <g data-k="ps"><circle class="key" cx="500" cy="262" r="14"/><text class="tiny" x="500" y="266">PS</text>
+    <path class="wire" d="M500 276 V428"/><circle class="pin" cx="500" cy="277" r="3.5"/>
+    <text class="name mid" x="500" y="450">PS</text><text class="what mid" x="500" y="471">Switch on and connect</text></g>
+</svg>

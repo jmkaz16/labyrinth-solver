@@ -149,6 +149,22 @@ void Stewart::tiltSmooth(int pitch, int roll) {
     writeAround90(dP + dR, dP - dR, -dP + dR, dP + dR, -dP - dR, -dP + dR);
 }
 
+void Stewart::poseSmooth(int tiltPitch, int tiltRoll, int movePitch, int moveRoll, int turn, int height) {
+    // Sum of the mixings of tiltSmooth, moveSmooth, RotateRight (all +) and UpPosition (+ - + - + -)
+    const int dP = scale10(tiltPitch), dR = scale10(tiltRoll);
+    const int mP = -scale10(movePitch), mR = scale10(moveRoll);
+    const int t = scale10(turn), h = scale10(height);
+    long d[6] = {
+        (long)dP + dR - mP - mR + t + h, (long)dP - dR - mP + t - h,  (long)-dP + dR - mP + mR + t + h,
+        (long)dP + dR + mP + mR + t - h, (long)-dP - dR + mP + t + h, (long)-dP + dR + mP - mR + t - h,
+    };
+    const long limit = maxTilt * 10L;
+    long most = limit;
+    for (int i = 0; i < 6; i++) most = max(most, labs(d[i]));
+    for (int i = 0; i < 6; i++) d[i] = d[i] * limit / most;  // keeps the direction of the move
+    writeAround90(d[0], d[1], d[2], d[3], d[4], d[5]);
+}
+
 void Stewart::movePlatform(int x, int y) {
     if ((x >= 120 && x <= 180) && (y >= 120 && y <= 180))
         Quadrant1();

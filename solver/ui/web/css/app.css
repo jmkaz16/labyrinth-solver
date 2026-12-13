@@ -158,6 +158,21 @@ svg text { font-family: var(--sans); font-weight: 600; }
 .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; }
 .pad button { height: 54px; border: 0; border-radius: 16px; background: var(--cream-2); font-weight: 600; font-size: 13px; } .pad button:hover { background: var(--blush-2); } .pad button.c { background: var(--red); color: #fff; }
 .pad svg { width: 20px; display: block; margin: 0 auto; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.centre { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; } .centre .stage { min-height: 0; width: 100%; } .centre .card { flex: none; }
+.gamepad { padding: 8px 8px 12px; text-align: center; }
+.gp-button { width: 100%; border: 0; border-radius: 18px; padding: 14px 14px 16px; color: var(--ink); background: radial-gradient(circle at 50% 28%, #fffaf5, var(--blush) 85%); transition: background .25s, color .25s; }
+.gp-button svg { display: block; width: 136px; margin: 0 auto 8px; transition: transform .35s var(--ease); } .gp-button:hover svg { transform: translateY(-3px) rotate(-3deg); }
+.gp-button .b { fill: var(--red); } .gp-button .w { fill: var(--paper); } .gp-button .l { fill: none; stroke: var(--paper); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+.gp-button b { display: block; font: 560 20px/1.2 var(--serif); font-variation-settings: "SOFT" 100; } .gp-button span { font-size: 13px; color: var(--ink-2); }
+.gp-button[aria-pressed=true] { background: var(--red); color: #fff; } .gp-button[aria-pressed=true] span { color: #fff; }
+.gp-button[aria-pressed=true] .b { fill: var(--paper); } .gp-button[aria-pressed=true] .w { fill: var(--red); } .gp-button[aria-pressed=true] .l { stroke: var(--red); }
+.gamepad.searching .gp-button { background: var(--blush-2); color: var(--ink); } .gamepad.searching .gp-button span { color: var(--ink-2); }
+.gamepad.searching .gp-button .b { fill: var(--red); } .gamepad.searching .gp-button .w { fill: var(--paper); } .gamepad.searching .gp-button .l { stroke: var(--paper); } .gamepad.searching svg { animation: seek 1.6s ease-in-out infinite; }
+@keyframes seek { 50% { opacity: .45; } }
+.gamepad .mini { margin: 10px 0 0; padding: 7px 14px; } .gamepad .row { justify-content: center; margin-top: 10px; font-size: 13px; } .gamepad .row .sum { margin: 0; }
+.levels { display: flex; gap: 3px; } .levels i { width: 18px; height: 6px; border-radius: 6px; background: var(--cream-3); } .levels i.on { background: var(--red); }
+#gp-drawing svg { display: block; width: 100%; max-height: min(44vh, 440px); } #gp-drawing .paper { display: none; }
+[inert] { opacity: .4; }
 .servos { display: grid; gap: 4px; } .servo { display: grid; grid-template-columns: 22px 1fr 40px; gap: 8px; align-items: center; font-size: 13px; } .servo b { font: 560 15px var(--serif); }
 
 /* ------------------------------------------------------------ lab */
@@ -189,6 +204,6 @@ dialog input { width: 100%; margin: 4px 0 12px; }
 @media (max-width: 1240px) { .side { width: 262px; } .side.wide { width: 330px; } .pick span { display: none; } .rate { display: none; } .run-list { width: 210px; } }
 @media (max-width: 900px) {
   body { overflow: auto; } main { position: static; } .screen { position: static; flex-wrap: wrap; } .bar { flex-wrap: wrap; border-radius: 28px; position: sticky; top: 8px; z-index: 10; }
-  .side, .side.wide { width: 100%; overflow: visible; } .stage { order: -1; flex: 1 0 100%; height: 78vw; } .lab-main { flex: 1 0 100%; } .runs, .replay { flex-wrap: wrap; } .run-list { width: 100%; max-height: 200px; } .replay { container-type: inline-size; flex: 1 0 100%; } .replay .board { height: auto; width: 100%; }
+  .side, .side.wide { width: 100%; overflow: visible; } .stage { order: -1; flex: 1 0 100%; height: 78vw; } .centre { order: -1; flex: 1 0 100%; } .centre .stage { flex: none; } .lab-main { flex: 1 0 100%; } .runs, .replay { flex-wrap: wrap; } .run-list { width: 100%; max-height: 200px; } .replay { container-type: inline-size; flex: 1 0 100%; } .replay .board { height: auto; width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before { animation: none !important; transition: none !important; } }

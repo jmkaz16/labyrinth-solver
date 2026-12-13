@@ -196,6 +196,11 @@ class Engine:
                 f.set_exception(e)
         self._poll_link()
         self._poll_job()
+        if self.link.pad_error:
+            text, self.link.pad_error = self.link.pad_error, ""
+            if text != "Bluetooth did not start":
+                text = "it needs the ESP32 with the new firmware"
+            self.note(f"Gamepad not available: {text}", "error")
         t = time.monotonic()
         if self.camera and (self.camera.error or t - self.camera.t > CAMERA_SILENT_S):
             if self.playing:
@@ -643,9 +648,26 @@ class Engine:
             raise CommandError("A test is running")
         if not self.link.ready:
             raise CommandError("The Arduino is still starting")
+        if self.link.pad_on or self.link.pad_starting:
+            if kind != "raw" or str(args[0]).strip() != "?":
+                raise CommandError("The gamepad has the control: disconnect it first")
         if kind == "raw" and str(args[0]).strip().startswith("<"):
             raise CommandError("Frames <p,r> are only for the game: use I<pitch>,<roll>")
         self.link.submit(kind, args)
+
+    def do_gamepad(self, on=True):
+        """PS3 gamepad connected by Bluetooth to the ESP32 (firmware/include/gamepad.h)."""
+        if not on:
+            if self.link.pad_on or self.link.pad_starting:
+                self.link.gamepad(False)
+            return
+        if self.screen != "platform":
+            raise CommandError("The gamepad is used from the Platform screen")
+        if self.job and self.job.running and self.job.name != "unit":
+            raise CommandError("A test is running")
+        if not self.link.ready:
+            raise CommandError("The board is still starting")
+        self.link.gamepad(True)
 
     # ============================================================== lab
     def do_option(self, key, value):
@@ -734,6 +756,7 @@ class Engine:
             tilt=[round(v, 2) for v in right_front],       # + right side down, + door d side down
             servos=[round(a, 1) for a in servos] if servos else None, servos_known=link.model.known,
             rtt=round(link.port.rtt_ms[-1], 2) if link.port.rtt_ms else None,
+            pad=self._pad_state(),
             select=self._select_state() if g and g.state == gm.SELECT else None,
             guide=self._guide_state() if self.guide_on else None,
         )
@@ -745,6 +768,15 @@ class Engine:
             self.fast = fast
             self.version += 1
             self._cond.notify_all()
+
+    def _pad_state(self):
+        link = self.link
+        if not link.pad_on and not link.pad_starting:
+            return None
+        p = link.pad or {}
+        return dict(link=p.get("link", False), level=p.get("level", 1), buttons=p.get("buttons", []),
+                    left=p.get("left", [0, 0]), right=p.get("right", [0, 0]), l2=p.get("l2", 0), r2=p.get("r2", 0),
+                    released=link.pad is not None and p.get("servos") is None)
 
     def _select_state(self):
         sel = self.selector

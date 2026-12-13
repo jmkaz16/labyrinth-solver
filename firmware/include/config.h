@@ -46,7 +46,7 @@ const int SERVO_OFFSET_US[6] = {88, 88, -88, 88, -88, -88};
 // The original MDN code never saturates: all its poses are 90 +- 45
 // (TiltForward, MoveFront, Quadrant...). With 45, tiltSmooth(+-90) reaches
 // exactly those same poses. Lower it if a rod hits something.
-#define MAX_TILT 20
+#define MAX_TILT 40
 #define DELAY_2 500    // StartupMoves pause (ms)
 #define SEQ_DELAY 200  // pause between sequence steps (ms)
 

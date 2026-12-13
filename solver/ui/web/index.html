@@ -89,6 +89,22 @@
   <!-- ============================================================ PLATFORM -->
   <section id="platform" class="screen">
     <div class="side">
+      <div class="card gamepad" id="gamepad">
+        <button class="gp-button" id="gp-button" aria-pressed="false">
+          <svg viewBox="268 84 464 366" aria-hidden="true">
+            <path class="b" d="M330 124C330 100 344 90 368 90S408 98 408 124ZM670 124C670 100 656 90 632 90S592 98 592 124ZM334 128H404A12 12 0 0 1 416 140V158H322V140A12 12 0 0 1 334 128ZM596 128H666A12 12 0 0 1 678 140V158H584V140A12 12 0 0 1 596 128Z"/>
+            <path class="b" d="M372 150C400 141 428 146 442 154L558 154C572 146 600 141 628 150C670 162 700 200 716 270C732 340 738 408 716 438C694 464 664 448 644 416C626 386 612 362 590 358L410 358C388 362 374 386 356 416C336 448 306 464 284 438C262 408 268 340 284 270C300 200 330 162 372 150Z"/>
+            <path class="w" d="M353 188H377V216H405V240H377V268H353V240H325V216H353Z"/>
+            <circle class="w" cx="435" cy="312" r="30"/><circle class="w" cx="565" cy="312" r="30"/>
+            <path class="l" d="M635 182L646 202H624ZM627 254L643 270M643 254L627 270M591 218H611V238H591ZM669 218A10 10 0 1 1 668.9 218"/>
+            <path class="w" d="M450 217H478V229H450ZM522 213L550 223L522 233Z"/><circle class="w" cx="500" cy="262" r="11"/>
+          </svg>
+          <b id="gp-name">Connect the gamepad</b>
+          <span id="gp-text">Play with the PS3 controller</span>
+        </button>
+        <div class="row" id="gp-on" hidden><span class="sum">Sensitivity</span><span class="levels" id="gp-level"><i></i><i></i><i></i></span><b id="gp-level-name"></b></div>
+        <button class="mini" id="gp-guide" aria-controls="gp-panel">Show the controls</button>
+      </div>
       <details class="card" open data-keep="pad">
         <summary>Move</summary>
         <div class="seg" id="pad-mode"><button data-v="tilt">Tilt</button><button data-v="move">Shift</button><button data-v="turn">Turn</button></div>
@@ -104,12 +120,18 @@
         <div class="grid2" id="seqs"></div>
       </details>
     </div>
+    <div class="centre">
     <div class="stage" id="scene-stage">
       <div id="scene"></div>
       <div class="over tl"><span class="chip" id="scene-state"></span></div>
       <div class="over tr"><div class="seg small" id="views"><button data-v="iso">3D</button><button data-v="top">Top</button><button data-v="front">Front</button><button data-v="side">Side</button></div></div>
       <div class="over bl" id="readout"></div>
       <div class="over br">Commanded pose, not measured<br>Stewart platform by JorgeMDN (Thingiverse 4806642)</div>
+    </div>
+    <details class="card" id="gp-panel">
+      <summary>Gamepad controls <span class="sum">The buttons light up when you press them</span></summary>
+      <div id="gp-drawing"></div>
+    </details>
     </div>
     <div class="side">
       <details class="card" open data-keep="s-tilt">
