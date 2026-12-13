@@ -277,7 +277,6 @@ homography:
 
 hsv_ranges:                  # tools/colors_tuner.py
   floor_white:     {h_min: 0,   s_min: 0,  v_min: 180, h_max: 179, s_max: 60,  v_max: 255}
-  goal_green:      {h_min: 40,  s_min: 70, v_min: 70,  h_max: 85,  s_max: 255, v_max: 255}
   ball_dark:       {h_min: 0,   s_min: 0,  v_min: 0,   h_max: 179, s_max: 255, v_max: 75}   # legacy, unused
   wall_inner_red:  {h_min: 170, s_min: 65, v_min: 80,  h_max: 10,  s_max: 255, v_max: 255}
   wall_outer_blue: {h_min: 100, s_min: 50, v_min: 40,  h_max: 130, s_max: 255, v_max: 180}
