@@ -15,6 +15,16 @@ Project for the course *Visión por Computador*, Master's in Automatics and Robo
 - `tests/`: automated tests.
 - `tools/`: utility scripts run by hand.
 
+## Quick start
+
+```
+pip install -r requirements.txt
+python solver/gui.py            # graphical interface, or double click on labyrinth.bat
+python solver/gui.py --demo     # the same without camera or Arduino
+```
+
+See [docs/gui.md](docs/gui.md). `python solver/main.py` plays without the interface.
+
 ## Team Members
 
 - **Catalina Morán** – Project Manager ([@keta-mc](https://github.com/keta-mc))

@@ -23,10 +23,12 @@ MAX_UNITS = 90  # firmware frame range [-90, +90] (arduino_firmware.ino, tiltSmo
 
 
 class SerialBridge:
-    def __init__(self, port: str, baud_rate: int = 115200, timeout_comm: float = 50.0,
+    def __init__(self, port, baud_rate: int = 115200, timeout_comm: float = 50.0,
                  *, units_per_deg: float, units_per_deg_pitch: float | None = None,
                  units_per_deg_roll: float | None = None) -> None:
-        """units_per_deg: firmware units per board degree. The two axes of the platform do not
+        """port: name ("COM5") or an already open serial-like object (the GUI uses one that
+        measures the reply time, and a fake one in demo mode).
+        units_per_deg: firmware units per board degree. The two axes of the platform do not
         tilt the same (measured: 90 units = 9 deg in pitch, 12.5 deg in roll), so
         units_per_deg_pitch / units_per_deg_roll override it per axis when given."""
         self.units_per_deg = float(units_per_deg)
@@ -43,8 +45,8 @@ class SerialBridge:
         self.last_units = (0, 0)      # last (pitch, roll) sent, in units
 
         self._rx_buffer = b""
-        self._port = serial.Serial(port=port, baudrate=baud_rate, timeout=0,
-                                   write_timeout=0, rtscts=False)
+        self._port = port if hasattr(port, "write") else serial.Serial(
+            port=port, baudrate=baud_rate, timeout=0, write_timeout=0, rtscts=False)
 
     # ------------------------------------------------------------------ RX
     def poll_rx(self) -> list[str]:

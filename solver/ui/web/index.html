@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Labyrinth solver</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M12 0c1 8 4 11 12 12-8 1-11 4-12 12-1-8-4-11-12-12 8-1 11-4 12-12' fill='%23D2301E'/></svg>">
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="css/app.css">
+<script type="importmap">
+{"imports": {"three": "./vendor/three/three.module.min.js", "three/addons/": "./vendor/three/addons/"}}
+</script>
+</head>
+<body data-screen="play">
+
+<header class="bar">
+  <div class="brand"><svg class="star" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 0c1 8 4 11 12 12-8 1-11 4-12 12-1-8-4-11-12-12 8-1 11-4 12-12"/></svg>Labyrinth <em>solver</em></div>
+  <nav aria-label="Screens">
+    <button data-go="play">Play</button>
+    <button data-go="setup">Setup</button>
+    <button data-go="platform">Platform</button>
+    <button data-go="lab">Lab</button>
+  </nav>
+  <div class="links">
+    <label class="pick"><i id="cam-dot" class="dot"></i><span>Camera</span><select id="cam"></select></label>
+    <label class="pick"><i id="port-dot" class="dot"></i><span>Arduino</span><select id="port"></select></label>
+    <div class="rate"><b id="rate-hz">–</b> fps<b id="rate-ms">–</b> ms</div>
+    <button id="stop" class="stop" title="Stop everything and leave the platform flat (Esc)">STOP</button>
+  </div>
+</header>
+
+<main>
+  <!-- ============================================================ PLAY -->
+  <section id="play" class="screen">
+    <div class="side">
+      <div class="card hero" id="play-card">
+        <div id="play-body"></div>
+      </div>
+      <details class="card" open data-keep="legs">
+        <summary>Legs <span class="sum" id="legs-sum"></span></summary>
+        <div id="legs" class="legs"></div>
+      </details>
+    </div>
+    <div class="stage" id="board-stage">
+      <div class="board" id="board">
+        <canvas id="board-img" width="640" height="661"></canvas>
+        <svg id="board-svg" viewBox="0 0 640 661" aria-label="Live board"></svg>
+      </div>
+      <div class="empty" id="board-empty"></div>
+      <div class="pill-note" id="board-note"></div>
+    </div>
+    <div class="side">
+      <details class="card" open data-keep="twin">
+        <summary>3D twin <span class="sum">commanded tilt</span></summary>
+        <div class="twin" id="twin"></div>
+      </details>
+      <details class="card" open data-keep="live">
+        <summary>Live <span class="sum">last 15 s</span></summary>
+        <div id="charts"></div>
+      </details>
+      <details class="card" data-keep="events">
+        <summary>Events</summary>
+        <div id="events" class="log"></div>
+      </details>
+    </div>
+  </section>
+
+  <!-- ============================================================ SETUP -->
+  <section id="setup" class="screen">
+    <div class="side wide">
+      <div class="card hero"><span class="kicker">Setup</span><h1>Five steps <em>and play</em></h1></div>
+      <ol id="steps" class="steps"></ol>
+    </div>
+    <div class="stage">
+      <div class="cam" id="cam-view">
+        <canvas id="cam-img" width="960" height="540"></canvas>
+        <svg id="cam-svg" viewBox="0 0 960 540"></svg>
+      </div>
+      <div class="board" id="setup-board">
+        <canvas id="setup-img" width="640" height="661"></canvas>
+        <img id="map-img" alt="Map: the red area cannot be reached by the marble" hidden>
+        <svg id="setup-svg" viewBox="0 0 640 661"></svg>
+      </div>
+      <div class="empty" id="setup-empty"></div>
+      <div class="pill-note" id="setup-note"></div>
+    </div>
+  </section>
+
+  <!-- ============================================================ PLATFORM -->
+  <section id="platform" class="screen">
+    <div class="side">
+      <details class="card" open data-keep="pad">
+        <summary>Move</summary>
+        <div class="seg" id="pad-mode"><button data-v="tilt">Tilt</button><button data-v="move">Shift</button><button data-v="turn">Turn</button></div>
+        <div class="pad" id="pad"></div>
+        <p class="hint">Keys: arrows tilt, WASD shift, Space home, X release. Letters are ignored while you type.</p>
+      </details>
+      <details class="card" open data-keep="poses">
+        <summary>Positions</summary>
+        <div class="grid2" id="poses"></div>
+      </details>
+      <details class="card" open data-keep="seq">
+        <summary>Sequences</summary>
+        <div class="grid2" id="seqs"></div>
+      </details>
+    </div>
+    <div class="stage" id="scene-stage">
+      <div id="scene"></div>
+      <div class="over tl"><span class="chip" id="scene-state"></span></div>
+      <div class="over tr"><div class="seg small" id="views"><button data-v="iso">3D</button><button data-v="top">Top</button><button data-v="front">Front</button><button data-v="side">Side</button></div></div>
+      <div class="over bl" id="readout"></div>
+      <div class="over br">Commanded pose, not measured<br>Stewart platform by JorgeMDN (Thingiverse 4806642)</div>
+    </div>
+    <div class="side">
+      <details class="card" open data-keep="s-tilt">
+        <summary>Tilt <button class="mini" data-reset="tilt">Reset</button></summary>
+        <div data-sliders="tilt"></div>
+      </details>
+      <details class="card" data-keep="s-move">
+        <summary>Shift <button class="mini" data-reset="move">Reset</button></summary>
+        <div data-sliders="move"></div>
+      </details>
+      <details class="card" data-keep="s-plat">
+        <summary>movePlatform <button class="mini" data-reset="plat">Reset</button></summary>
+        <div data-sliders="plat"></div>
+      </details>
+      <details class="card" open data-keep="servos">
+        <summary>Servos <span class="sum" id="servo-sum"></span></summary>
+        <div id="servos" class="servos"></div>
+      </details>
+      <details class="card" data-keep="console">
+        <summary>Console <button class="mini" id="ask-status">Status</button></summary>
+        <div id="console" class="log mono"></div>
+        <form id="raw" class="row"><input id="raw-in" placeholder="Command, e.g. I30,0" maxlength="40" autocomplete="off" aria-label="Firmware command"><button class="btn ghost">Send</button></form>
+      </details>
+    </div>
+  </section>
+
+  <!-- ============================================================ LAB -->
+  <section id="lab" class="screen">
+    <div class="side wide">
+      <details class="card" open data-keep="l-check">
+        <summary>Pre-flight check <button class="mini" id="run-check">Check</button></summary>
+        <div id="lab-checks" class="checks"></div>
+      </details>
+      <details class="card" open data-keep="l-tests">
+        <summary>Tests</summary>
+        <div id="tests"></div>
+      </details>
+      <details class="card" data-keep="l-tools">
+        <summary>Tools <span class="sum">they open their own window</span></summary>
+        <div id="tools" class="grid2"></div>
+      </details>
+      <details class="card" open data-keep="l-set">
+        <summary>Settings <button class="mini" id="reset-options">Restore defaults</button></summary>
+        <div id="options"></div>
+        <p class="hint">Only for this interface: settings.yaml is never changed.</p>
+      </details>
+    </div>
+    <div class="lab-main">
+      <div class="card best"><div><span class="kicker">Best times</span><div id="best" class="best-list"></div></div></div>
+      <div class="card runs">
+        <div class="run-list" id="run-list"></div>
+        <div class="replay">
+          <div class="board"><canvas id="replay" width="640" height="661"></canvas></div>
+          <div class="replay-side">
+            <div id="run-info"></div>
+            <div id="run-charts"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="toasts" role="status" aria-live="polite"></div>
+<canvas id="confetti"></canvas>
+<dialog id="dialog"></dialog>
+<div id="offline" hidden><div class="card"><h2>The program has <em>closed</em></h2><p>Start it again with labyrinth.bat. This window reconnects by itself.</p></div></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
