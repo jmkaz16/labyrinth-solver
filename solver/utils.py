@@ -39,12 +39,14 @@ def open_camera(config: dict, camera_id_override: int | None = None) -> cv2.Vide
 
     Windows: Media Foundation (MSMF) first. With DirectShow this camera ignores the MJPG request
     and sends YUY2, which at 1280x720 only gives 10 fps over USB 2 (measured: 10 fps with DSHOW,
-    30 fps with MSMF). DirectShow stays as a fallback."""
+    30 fps with MSMF). DirectShow stays as a fallback.
+    Linux (Raspberry Pi): V4L2 first. GStreamer, which OpenCV may try before, ignores some settings."""
     cam_cfg = config.get("camera", {})
     cam_id = int(camera_id_override if camera_id_override is not None else cam_cfg.get("id", 0))
     width, height = int(cam_cfg.get("width", 1280)), int(cam_cfg.get("height", 720))
 
-    backends = [cv2.CAP_MSMF, cv2.CAP_DSHOW, cv2.CAP_ANY] if sys.platform == "win32" else [cv2.CAP_ANY]
+    backends = {"win32": [cv2.CAP_MSMF, cv2.CAP_DSHOW, cv2.CAP_ANY],
+                "linux": [cv2.CAP_V4L2, cv2.CAP_ANY]}.get(sys.platform, [cv2.CAP_ANY])
     for backend in backends:
         cap = cv2.VideoCapture(cam_id, backend)
         if not cap.isOpened():

@@ -12,12 +12,22 @@ export const store = {
 // ---------------------------------------------------------------- state
 export const live = { fast: null, slow: null, image: null };
 const listeners = [];
+let seen = 0;                                         // connected at least once
 export const onLive = (f) => listeners.push(f);       // f(fast, slow, slowIsNew)
 
+const SILENT_MS = 3000;                                // the program sends at least two messages per second
 export function connect() {
   const ws = new WebSocket(`ws://${location.host}/ws`);
   ws.binaryType = "arraybuffer";
-  let seen = 0, busy = false, next = null;
+  let heard = performance.now(), over = false;
+  function lost() {                                   // closed, or the Wi-Fi went away without closing it
+    if (over) return;
+    over = true; clearInterval(watch); ws.onmessage = null; ws.close();
+    if (seen) $("#offline").hidden = false;
+    setTimeout(connect, 1200);
+  }
+  const watch = setInterval(() => { if (performance.now() - heard > SILENT_MS) lost(); }, 500);
+  let busy = false, next = null;
   async function show(buffer) {
     const n = new DataView(buffer).getUint32(0, true);
     const data = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, n)));
@@ -30,6 +40,7 @@ export function connect() {
     for (const f of listeners) f(live.fast, live.slow, !!data.slow);
   }
   ws.onmessage = async (m) => {                       // only the newest image is drawn
+    ws.send("ok"); heard = performance.now();         // the next one can be sent
     seen = 1; $("#offline").hidden = true;
     if (busy) { next = m.data; return; }
     busy = true;
@@ -37,7 +48,7 @@ export function connect() {
     catch (e) { console.error(e); }
     finally { busy = false; }
   };
-  ws.onclose = () => { if (seen) $("#offline").hidden = false; setTimeout(connect, 1200); };
+  ws.onclose = lost;
 }
 
 export async function send(name, args = {}) {

@@ -8,7 +8,8 @@ python solver/gui.py --demo     # simulated camera, marble and Arduino
 
 It opens in its own window (Edge or Chrome in app mode, otherwise the default browser). It is a web
 page served only to this computer (`127.0.0.1:8770`), and it works without internet. Closing the
-window levels the platform and ends the program.
+window levels the platform and ends the program. To use it from another computer, see
+[raspberry-pi.md](raspberry-pi.md).
 
 Nothing is connected until the camera and the port are chosen in the top bar. Without an Arduino the
 interface uses a simulated one and says so. `solver/main.py` and `tools/stewart_gui.py` still work,

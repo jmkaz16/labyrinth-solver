@@ -592,4 +592,5 @@ Run from the repository root with `python -m unittest discover -s tests` (170 te
 | `test_serial_bridge.py`, `test_serial_link.py`, `test_units_per_deg.py` | Frames, ACK/timeout, unit conversion |
 | `test_ui.py` | GUI: servo model against the firmware, shared serial link, settings, past runs, demo game, STOP, web server |
 | `test_versus.py` | Versus screen: attempt rules, records of the machine, simulation that does not move the platform, gamepad |
+| `test_network.py` | GUI from another computer: allowed addresses, images on a slow network, stop without browser, no screen, Linux camera |
 | `test_main.py` | Routes, start, legs, full tour, select approach legs, lost marble, keys, HUD |

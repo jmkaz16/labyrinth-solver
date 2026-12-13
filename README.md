@@ -25,6 +25,8 @@ python solver/gui.py --demo     # the same without camera or Arduino
 
 In the **Versus** screen a person can try to beat the machine, on the real platform or in the simulation.
 
+On a Raspberry Pi without screen, used from the browser of a laptop: [docs/raspberry-pi.md](docs/raspberry-pi.md).
+
 See [docs/gui.md](docs/gui.md). `python solver/main.py` plays without the interface.
 
 ## PS3 gamepad

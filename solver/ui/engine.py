@@ -20,6 +20,7 @@ import cv2
 import numpy as np
 
 import main as gm
+from display import NO_WINDOWS, can_show_windows
 from ui import firmware_model, jobs, options, versus
 from ui.demo import PHOTO, DemoCamera, DemoWorld, demo_config
 from ui.link import PlatformLink, list_ports
@@ -127,6 +128,7 @@ class Engine:
         self.sim = versus.load_sim()
         self.records: dict = {}
 
+        self.windows = can_show_windows()                 # False on the Raspberry Pi
         self.job: jobs.Job | None = None
         self._reconnect: tuple[str | None, str | None] | None = None
         self.notes: list[dict] = []
@@ -659,6 +661,15 @@ class Engine:
 
     def do_stop(self):
         """Always available: ends whatever is moving the platform and leaves it flat."""
+        self._stop_all()
+        self.note("Stopped: platform flat", "info")
+
+    def do_alone(self):
+        """Network mode: no page is connected, so nobody could press STOP."""
+        self._stop_all()
+        self.note("No browser connected: stopped and platform flat", "error")
+
+    def _stop_all(self):
         if self.job and self.job.running and self.job.name != "unit":
             self.job.stop()
         if self.playing:
@@ -666,7 +677,6 @@ class Engine:
         if self.versus:
             self._versus_stop("Stopped")
         self.link.level()
-        self.note("Stopped: platform flat", "info")
 
     # ============================================================== versus: a person against the machine
     def do_versus(self, where, labels):
@@ -838,6 +848,8 @@ class Engine:
         """The programs that use the camera or the port need them free: they are given back later."""
         if name not in jobs.COMMANDS:
             raise CommandError("unknown test")
+        if name in jobs.WINDOWED and not self.windows:
+            raise CommandError(NO_WINDOWS)
         self._need_idle("running a test")
         if name == "unit":
             self._reconnect = None
@@ -968,7 +980,7 @@ class Engine:
                         events=[dict(t=round(e[0] - self.t0, 1) if self.t0 else None, text=e[1])
                                 for e in g.log.events[-14:]])
         return dict(
-            screen=self.screen, demo=self.demo,
+            screen=self.screen, demo=self.demo, windows=self.windows,
             camera=dict(status=self.camera_status, name=self.camera.name if self.camera else None,
                         error=self.camera_error, default=self.defaults["camera"].get("id", 0)),
             link=dict(real=not link.demo, name=link.name, ready=link.ready, released=link.servos() is None,
