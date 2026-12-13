@@ -388,8 +388,8 @@ def run_board_guide(cap, config: dict, still=None, window="board guide") -> bool
 ### Maps (`solver/vision/map_builder.py`)
 
 ```python
-def build_occupancy_grid(warped_frame, config) -> tuple[np.ndarray, tuple[int, int] | None]:
-    """(grid (132, 128) with only the maze square free, goal_px of the green mark or None)."""
+def build_occupancy_grid(warped_frame, config) -> np.ndarray:
+    """(132, 128) grid with only the maze square free (goals are the doors, no marker)."""
 def build_return_grid(warped_frame, config) -> np.ndarray:
     """(132, 128) grid with only the outer lane and the door gaps free."""
 def find_openings(warped_frame, config) -> list[tuple[int, int]]:
