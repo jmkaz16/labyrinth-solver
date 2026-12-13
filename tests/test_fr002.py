@@ -36,6 +36,10 @@ Run (from any folder):
     python tests/test_fr002.py -v                         # FR-2.002, FR-2.003 (FR-2.001 skipped)
     python tests/test_fr002.py -v --live                  # also FR-2.001 with the camera
     python tests/test_fr002.py -v --live --camera 1 --seconds 20
+    python tests/test_fr002.py -v TestFR2004Live --live --port COM5 --tilt 5
+Camera versions (--live): TestFR2001; TestFR2003Live (empty board seen by the camera, checks 4-8 of
+    test_map_builder); TestFR2004Live (Arduino + platform, NO marble: the platform is tilted to
+    +-tilt on each axis and the control points are compared with their level position).
 """
 import argparse
 import os
@@ -53,6 +57,7 @@ for p in (REPO / "solver", TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+import main as game_main  # noqa: E402     (Camera, serial bridge)
 import test_homography as th  # noqa: E402   (calibration test: synthetic scenes)
 import test_map_builder as tmb  # noqa: E402  (map_builder test: synthetic board and checks)
 from utils import load_config, open_camera  # noqa: E402
@@ -545,11 +550,114 @@ class TestFR2004(unittest.TestCase):
                     self.assertEqual(r["status"], "tracked")
 
 
+# =========================================================================== camera versions
+SETTLE_FRAMES = 45         # FR-2.004 live: frames held at each pose before measuring (1.5 s)
+
+
+def _live(cls_name):
+    if os.environ.get("FR002_LIVE") != "1":
+        raise unittest.SkipTest("camera test: run with --live")
+    cam = os.environ.get("FR002_CAMERA")
+    return load_config(), (None if cam in (None, "") else int(cam))
+
+
+class TestFR2003Live(unittest.TestCase):
+    """FR-2.003 with the camera: grid of the empty board, checks 4-8 of test_map_builder."""
+
+    @classmethod
+    def setUpClass(cls):
+        cfg, cam_id = _live("FR-2.003")
+        cfg = tmb.prepare_config(cfg)
+        print("\n\nFR-2.003 live: empty board (no marble, no hands). Starting in 5 s...")
+        time.sleep(5)
+        cam = game_main.Camera(cfg, cam_id)
+        try:
+            hg.reset_homography()
+            board = cam.empty_board(10)
+        finally:
+            cam.release()
+        cls.rep = tmb.Report()
+        res = tmb.check_map(cls.rep, board, cfg, n_openings=4)
+        if res is not None:
+            save_grid("fr2003_grid_live", [header(tmb.overlay(board, *res),
+                      f"camera: {sum(cls.rep.rows)}/{len(cls.rep.rows)} checks", all(cls.rep.rows))], cols=1,
+                      title="FR-2.003 live - maze grid from the camera\n"
+                            "green: free maze cell, orange: free return lane, grey: wall", scale=0.8)
+
+    def test_map_checks(self):
+        self.assertTrue(self.rep.rows and all(self.rep.rows), f"{sum(self.rep.rows)}/{len(self.rep.rows)} checks")
+
+
+class TestFR2004Live(unittest.TestCase):
+    """FR-2.004 with the real platform: control points at +-tilt vs their level position."""
+
+    @classmethod
+    def setUpClass(cls):
+        cfg, cam_id = _live("FR-2.004")
+        tilt = float(os.environ.get("FR002_TILT") or cfg["control"]["max_tilt_deg"])
+        print(f"\n\nFR-2.004 live: platform powered, NO marble, +-{tilt} deg. Starting in 5 s...")
+        time.sleep(5)
+        cam = game_main.Camera(cfg, cam_id)
+        bridge = game_main.open_bridge(cfg, os.environ.get("FR002_PORT") or None)
+
+        def frames(n, pitch, roll):              # one command per frame (~30 Hz, keeps the watchdog quiet)
+            out = []
+            for _ in range(n):
+                bridge.send_tilt(pitch, roll)
+                c = cam.canvas()
+                if c is not None:
+                    out.append(c)
+            return out
+
+        cls.res = {}
+        prev = (0.0, 0.0)
+        try:
+            hg.reset_homography()
+            frames(30, 0.0, 0.0)
+            ref = np.mean(frames(10, 0.0, 0.0), axis=0).astype(np.uint8)
+            pts = control_points(cfg, ref)
+            for name, p, r in (("level", 0, 0), ("pitch +max", tilt, 0), ("pitch -max", -tilt, 0),
+                               ("roll +max", 0, tilt), ("roll -max", 0, -tilt)):
+                for k in range(1, 31):                                     # 1 s ramp
+                    frames(1, prev[0] + (p - prev[0]) * k / 30, prev[1] + (r - prev[1]) * k / 30)
+                prev = (p, r)
+                frames(SETTLE_FRAMES, p, r)
+                warped = np.mean(frames(5, p, r), axis=0).astype(np.uint8)
+                meas = {k: measure_point(warped, ref, q) for k, q in pts.items()}
+                err = {k: float("inf") if m is None else float(np.hypot(m[0] - pts[k][0], m[1] - pts[k][1]) / px_per_mm(cfg))
+                       for k, m in meas.items()}
+                e = np.array(list(err.values()))
+                cls.res[name] = {"pitch": p, "roll": r, "warped": warped, "measured": meas, "err": err, "points": pts,
+                                 "max": float(e.max()), "mean": float(e[np.isfinite(e)].mean()), "status": hg.get_status()}
+            for k in range(1, 31):
+                frames(1, prev[0] * (1 - k / 30), prev[1] * (1 - k / 30))
+        finally:
+            bridge.close()
+            cam.release()
+        print(f"FR-2.004 live: {len(pts)} control points, +-{tilt} deg (limit {MAX_TILT_ERR_MM} mm)")
+        for name, r in cls.res.items():
+            print(f"  [{'PASS' if r['max'] <= MAX_TILT_ERR_MM else 'FAIL'}] {name:<11} mean {r['mean']:.2f} mm  "
+                  f"max {r['max']:.2f} mm  (H {r['status']})")
+        save_grid("fr2004_tilt_live",
+                  [header(draw_tilt(cfg, r), f"{name}: mean {r['mean']:.2f}, max {r['max']:.2f} mm",
+                          r["max"] <= MAX_TILT_ERR_MM) for name, r in cls.res.items()], cols=3, scale=0.6,
+                  title=f"FR-2.004 live - control points vs level position (limit {MAX_TILT_ERR_MM} mm)\n"
+                        "green ring: level position, magenta: measured at the pose, line: error x20")
+
+    def test_error_at_every_tilt(self):
+        for name, r in self.res.items():
+            with self.subTest(pose=name):
+                self.assertLessEqual(r["max"], MAX_TILT_ERR_MM, f"max {r['max']:.2f} mm")
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(add_help=False)
     ap.add_argument("--live", action="store_true", help="also run FR-2.001 with the camera")
     ap.add_argument("--camera", default="", help="camera id (default: settings.yaml)")
     ap.add_argument("--seconds", default=str(LIVE_SECONDS), help="FR-2.001 measuring time")
+    ap.add_argument("--port", default="", help="FR-2.004 live: serial port (default: settings.yaml)")
+    ap.add_argument("--tilt", default="", help="FR-2.004 live: tilt in deg (default: control.max_tilt_deg)")
     args, rest = ap.parse_known_args()
-    os.environ.update(FR002_LIVE="1" if args.live else "0", FR002_CAMERA=args.camera, FR002_SECONDS=args.seconds)
+    os.environ.update(FR002_LIVE="1" if args.live else "0", FR002_CAMERA=args.camera, FR002_SECONDS=args.seconds,
+                      FR002_PORT=args.port, FR002_TILT=args.tilt)
     unittest.main(argv=[sys.argv[0]] + rest)
