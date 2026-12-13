@@ -59,6 +59,19 @@ def select_box(window_name: str, frame: np.ndarray):
     return (x, y, w, h) if (w >= 4 and h >= 4) else None
 
 
+def select_pixels(window_name: str, frame: np.ndarray, hsv: np.ndarray):
+    """Two boxes (e.g. the colour in light and in shadow): the range covers the pixels of both.
+    ENTER/ESC without a box on the second one uses only the first."""
+    parts = []
+    for i in (1, 2):
+        box = select_box(f"{window_name} ({i}/2)", frame)
+        if box is None:
+            break
+        x, y, w, h = box
+        parts.append(hsv[y:y+h, x:x+w].reshape(-1, 1, 3))
+    return np.concatenate(parts) if parts else None
+
+
 def main():
     config = load_config(DEFAULT_SETTINGS_PATH)
     cap = open_camera(config)
@@ -72,6 +85,7 @@ def main():
     print("  [B] -> Canica verde (ball_green)")
     print("  [R] -> Paredes interiores rojas A* (wall_inner_red)")
     print("  [U] -> Paredes exteriores azul oscuro (wall_outer_blue)")
+    print("  Cada color: 2 recuadros (p.ej. con luz y en sombra), ENTER tras cada uno")
     print("  [G] -> GUARDAR en settings.yaml | [ESC/Q] -> Salir\n")
 
     try:
@@ -108,40 +122,35 @@ def main():
             if key in (27, ord("q")):
                 break
             elif key == ord("f"):
-                box = select_box("Selecciona suelo blanco", frame)
-                if box:
-                    x, y, w, h = box
-                    rng = compute_hsv_stats(hsv[y:y+h, x:x+w], margin_sv=30)["range"]
+                pix = select_pixels("Selecciona suelo blanco", frame, hsv)
+                if pix is not None:
+                    rng = compute_hsv_stats(pix, margin_sv=30)["range"]
                     rng.update({"h_min": 0, "h_max": 179, "s_min": 0, "v_max": 255})
                     samples["floor_white"] = rng
                     preview_key = "floor_white"
             elif key == ord("m"):
-                box = select_box("Selecciona interior canica (sin reflejo)", frame)
-                if box:
-                    x, y, w, h = box
-                    rng = compute_hsv_stats(hsv[y:y+h, x:x+w], margin_h=10, margin_sv=12, p_high=80.0)["range"]
+                pix = select_pixels("Selecciona interior canica (sin reflejo)", frame, hsv)
+                if pix is not None:
+                    rng = compute_hsv_stats(pix, margin_h=10, margin_sv=12, p_high=80.0)["range"]
                     rng.update({"h_min": 0, "h_max": 179, "s_min": 0, "v_min": 0, "s_max": 255})
                     samples["ball_dark"] = rng
                     preview_key = "ball_dark"
             elif key == ord("b"):
-                box = select_box("Select the green marble (inside, no highlight)", frame)
-                if box:
-                    x, y, w, h = box
-                    rng = compute_hsv_stats(hsv[y:y+h, x:x+w], margin_h=8, margin_sv=40)["range"]
+                pix = select_pixels("Select the green marble (inside, no highlight)", frame, hsv)
+                if pix is not None:
+                    rng = compute_hsv_stats(pix, margin_h=8, margin_sv=40)["range"]
                     rng.update({"s_max": 255, "v_max": 255})
                     samples["ball_green"] = rng
                     preview_key = "ball_green"
             elif key == ord("r"):
-                box = select_box("Selecciona pared interior roja", frame)
-                if box:
-                    x, y, w, h = box
-                    samples["wall_inner_red"] = compute_hsv_stats(hsv[y:y+h, x:x+w])["range"]
+                pix = select_pixels("Selecciona pared interior roja", frame, hsv)
+                if pix is not None:
+                    samples["wall_inner_red"] = compute_hsv_stats(pix)["range"]
                     preview_key = "wall_inner_red"
             elif key == ord("u"):
-                box = select_box("Selecciona pared exterior azul oscuro", frame)
-                if box:
-                    x, y, w, h = box
-                    samples["wall_outer_blue"] = compute_hsv_stats(hsv[y:y+h, x:x+w])["range"]
+                pix = select_pixels("Selecciona pared exterior azul oscuro", frame, hsv)
+                if pix is not None:
+                    samples["wall_outer_blue"] = compute_hsv_stats(pix)["range"]
                     preview_key = "wall_outer_blue"
             elif key == ord("g") and samples:
                 save_hsv_ranges(str(DEFAULT_SETTINGS_PATH), samples)
