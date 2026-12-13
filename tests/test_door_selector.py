@@ -319,7 +319,7 @@ def draw_paths(sel: ds.DoorSelection, cfg: dict) -> np.ndarray:
     from planning import astar
     from vision import map_builder as mb
     img = sel.reference.copy()
-    grid, _ = mb.build_occupancy_grid(sel.reference, cfg)
+    grid = mb.build_occupancy_grid(sel.reference, cfg)
     legs = [("maze", grid, *sel.maze_leg(), (0, 200, 0))]
     if sel.new_entrance_px is not None:
         legs.append(("return", mb.build_return_grid(sel.reference, cfg), *sel.return_leg(), (255, 0, 255)))

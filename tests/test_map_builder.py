@@ -229,7 +229,7 @@ def maze_box(warped: np.ndarray, cfg: dict):
 
 
 def build_map(warped, cfg):
-    grid, _ = build_occupancy_grid(warped, cfg)
+    grid = build_occupancy_grid(warped, cfg)
     return grid, build_return_grid(warped, cfg), find_openings(warped, cfg), maze_box(warped, cfg)
 
 
@@ -534,7 +534,7 @@ def hsv_to_bgr(h, s, v):
 WHITE = (245, 245, 245)
 
 
-def synthetic_board(cfg, floor=WHITE, green_at=None) -> np.ndarray:
+def synthetic_board(cfg, floor=WHITE) -> np.ndarray:
     """Rectified 640x661 board like the real one: red maze square touching the left side of the
     frame (1 gap on top, 3 at the bottom), blue return lane on top, right and bottom touching the
     frame, white floor. Outside the frame: grey (table)."""
@@ -554,8 +554,6 @@ def synthetic_board(cfg, floor=WHITE, green_at=None) -> np.ndarray:
     k = 5
     r((230, 20), (230 + k, y0), blue); r((230, 20), (621, 20 + k), blue)               # return lane
     r((621 - k, 20), (621, 642), blue); r((60, 642 - k), (621, 642), blue); r((60, y1), (60 + k, 642), blue)
-    if green_at is not None:
-        cv2.circle(img, green_at, 15, hsv_to_bgr(60, 200, 200), -1)
     return img
 
 
@@ -580,7 +578,7 @@ class TestMapBuilderSynthetic(unittest.TestCase):
     def setUpClass(cls):
         cls.cfg = prepare_config(load_settings(), inflation=10)
         cls.img = synthetic_board(cls.cfg)
-        cls.grid, cls.goal = build_occupancy_grid(cls.img, cls.cfg)
+        cls.grid = build_occupancy_grid(cls.img, cls.cfg)
         cls.grid_return = build_return_grid(cls.img, cls.cfg)
         cls.openings = find_openings(cls.img, cls.cfg)
         cls.box = maze_box(cls.img, cls.cfg)
@@ -619,7 +617,7 @@ class TestMapBuilderSynthetic(unittest.TestCase):
     def test_return_inflation_is_separate(self):
         cfg = copy.deepcopy(self.cfg)
         cfg["board"]["return_inflation_px"] = 4
-        g, _ = build_occupancy_grid(self.img, cfg)
+        g = build_occupancy_grid(self.img, cfg)
         gr = build_return_grid(self.img, cfg)
         self.assertEqual(grid_diff(g, self.grid), 0.0)                 # maze grid unchanged
         self.assertGreater(int((gr == 0).sum()), int((self.grid_return == 0).sum()))   # more free lane
@@ -629,18 +627,13 @@ class TestMapBuilderSynthetic(unittest.TestCase):
         self.assertTrue(all_connected(self.grid_return, self.openings, self.cfg)[0])
 
     def test_black_floor_gives_same_map(self):
-        g2, _ = build_occupancy_grid(synthetic_board(self.cfg, floor=(0, 0, 0)), self.cfg)
+        g2 = build_occupancy_grid(synthetic_board(self.cfg, floor=(0, 0, 0)), self.cfg)
         self.assertLess(grid_diff(self.grid, g2), 0.005)
-
-    def test_goal(self):
-        self.assertIsNone(self.goal)
-        _, goal = build_occupancy_grid(synthetic_board(self.cfg, green_at=(450, 450)), self.cfg)
-        self.assertLessEqual(abs(goal[0] - 450) + abs(goal[1] - 450), 2)
 
     def test_noise_speck_ignored(self):
         img = self.img.copy()
         img[300:303, 120:123] = hsv_to_bgr(0, 255, 220)
-        self.assertEqual(self.g(build_occupancy_grid(img, self.cfg)[0], 121, 301), 0)
+        self.assertEqual(self.g(build_occupancy_grid(img, self.cfg), 121, 301), 0)
 
     def test_errors(self):
         with self.assertRaises(ValueError):

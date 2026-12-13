@@ -39,7 +39,7 @@ class ReturnPathCase:
 
     def setUp_maps(self):
         self.doors = ds.door_positions(self.warped, self.cfg)
-        self.grid, _ = mb.build_occupancy_grid(self.warped, self.cfg)
+        self.grid = mb.build_occupancy_grid(self.warped, self.cfg)
         self.grid_return = mb.build_return_grid(self.warped, self.cfg)
         red = mb._segment(self.warped, self.cfg)["red"]
         self.box = mb._maze_box(red, mb._wall_band_px(self.cfg) ** 2)

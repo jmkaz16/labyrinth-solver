@@ -53,7 +53,7 @@ MAZE_COLOR, RETURN_COLOR = (255, 0, 255), (0, 140, 255)       # BGR: magenta, or
 # ============================================================================ chain
 def build_maps(warped: np.ndarray, cfg: dict) -> dict:
     """Output of map_builder that astar needs, plus the red square (for check 6)."""
-    grid, _ = build_occupancy_grid(warped, cfg)
+    grid = build_occupancy_grid(warped, cfg)
     return {
         "grid": grid,
         "grid_return": build_return_grid(warped, cfg),
