@@ -90,14 +90,14 @@ class TestFrameFormat(BridgeTestCase):
 
     def test_degrees_converted_to_integer_units(self):
         self.assertTrue(self.bridge.send_tilt(4.25, -1.8))
-        self.assertEqual(self.port.written[-1], b"<42,-18>\n")
+        self.assertEqual(self.port.written[-1], b"<-42,-18>\n")
 
     def test_per_axis_units_per_deg(self):
         # measured: 90 units = 9 deg in pitch (10 units/deg), 12.5 deg in roll (7.2 units/deg)
         bridge = SerialBridge("COM_TEST", units_per_deg=8.6, units_per_deg_pitch=10.0,
                               units_per_deg_roll=7.2)
         bridge.send_tilt(2.0, -2.0)
-        self.assertEqual(bridge._port.written[-1], b"<20,-14>\n")
+        self.assertEqual(bridge._port.written[-1], b"<-20,-14>\n")
 
     def test_level_frame(self):
         self.bridge.send_tilt(0.0, 0.0)
@@ -105,12 +105,13 @@ class TestFrameFormat(BridgeTestCase):
 
     def test_units_clamped_to_firmware_range(self):
         self.bridge.send_tilt(15.0, -15.0)   # 150 units -> 90
-        self.assertEqual(self.port.written[-1], b"<90,-90>\n")
+        self.assertEqual(self.port.written[-1], b"<-90,-90>\n")
 
     def test_order_is_pitch_then_roll(self):
+        # pitch is also flipped: the firmware uses the opposite sign
         self.bridge.send_tilt(1.0, 2.0)
-        self.assertEqual(self.port.written[-1], b"<10,20>\n")
-        self.assertEqual(self.bridge.last_units, (10, 20))
+        self.assertEqual(self.port.written[-1], b"<-10,20>\n")
+        self.assertEqual(self.bridge.last_units, (-10, 20))
 
 
 class TestStopAndWait(BridgeTestCase):
@@ -126,7 +127,7 @@ class TestStopAndWait(BridgeTestCase):
         self.port.feed(b"K\n")
         self.now += 0.010
         self.assertTrue(self.bridge.send_tilt(2, 2))
-        self.assertEqual(self.port.written[-1], b"<20,20>\n")
+        self.assertEqual(self.port.written[-1], b"<-20,20>\n")
         self.assertEqual(self.bridge.acks_received, 1)
         self.assertEqual(self.bridge.timeouts, 0)
 

@@ -283,7 +283,7 @@ void Stewart::TiltLeft() {
     Servo3.write(45);
     Servo4.write(45);
     Servo5.write(135);
-    Servo6.write(135);
+    Servo6.write(45);
 }
 
 void Stewart::TiltRight() {

@@ -8,6 +8,9 @@
       units = round(deg * units_per_deg), clamped to [-90, +90]
   units_per_deg comes from settings.yaml (serial.units_per_deg) and must be
   measured on the real platform.
+- The pitch sign is flipped here: for the PC, pitch < 0 lowers the exit side
+  (door d, +Y); for the firmware, pitch < 0 (TiltForward) lowers the side of
+  the 3 entrances. Checked on the platform on 2026-12-13.
 
 Note: opening the port resets the Arduino UNO (~2 s boot). Frames sent during
 the boot are lost; the timeout makes the bridge retry on its own.
@@ -76,7 +79,7 @@ class SerialBridge:
                 return False
             self.timeouts += 1
 
-        p_units = self.deg_to_units(pitch, self.units_per_deg_pitch)
+        p_units = self.deg_to_units(-pitch, self.units_per_deg_pitch)   # opposite pitch sign in the firmware
         r_units = self.deg_to_units(roll, self.units_per_deg_roll)
         try:
             self._port.write(f"<{p_units},{r_units}>\n".encode("ascii"))

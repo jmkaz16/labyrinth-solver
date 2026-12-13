@@ -47,11 +47,12 @@ All positions exchanged between PC modules are **pixels `(x, y)` of the rectifie
 
 - **Actuation units.**
   - The **PC control side** (`pid.compute_tilt`) works in **real board tilt degrees** (`float`), clamped to `[-control.max_tilt_deg, +max_tilt_deg]` (15°).
-  - The **serial frames** carry **integer platform units in `[-90, +90]`**. `SerialBridge` converts them as `units = round(deg × serial.units_per_deg)`, clamped. `units_per_deg` must be measured on the real platform. In the firmware, ±90 units equal `MAX_TILT` (40°) of servo deflection.
+  - The **serial frames** carry **integer platform units in `[-90, +90]`**. `SerialBridge` converts them as `units = round(deg × serial.units_per_deg)`, clamped, with the pitch sign flipped (see below). `units_per_deg` must be measured on the real platform. In the firmware, ±90 units equal `MAX_TILT` (40°) of servo deflection.
 
-- **Physical sign mapping (image ↔ platform):** *(verify the polarity on the hardware)*
+- **Physical sign mapping (image ↔ platform):** *(checked on the platform, 2026-12-13)*
   - Toward `+X` (right) → `roll > 0`; toward `-X` → `roll < 0`.
   - Toward `+Y` (down / rear) → `pitch < 0`; toward `-Y` (up / front) → `pitch > 0`.
+  - The firmware uses the opposite pitch sign (`pitch < 0` lowers the front, the 3 entrances), so `SerialBridge.send_tilt` flips the pitch. Roll is not changed.
 
 ---
 

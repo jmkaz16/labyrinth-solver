@@ -1,5 +1,5 @@
 camera:
-  id: 1
+  id: 0
   width: 1280
   height: 720
   rms_error: 0.1305
