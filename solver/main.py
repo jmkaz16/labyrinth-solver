@@ -78,7 +78,7 @@ from vision import ball_tracker as bt  # noqa: E402
 from vision import door_selector as ds  # noqa: E402
 from vision import map_builder as mb  # noqa: E402
 from planning import astar  # noqa: E402
-from control import pid  # noqa: E402
+from control import estimator, pid  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -113,7 +113,8 @@ def build_maps(reference: np.ndarray, config: dict) -> dict:
     grid = mb.build_occupancy_grid(reference, config)
     return {"grid": {MAZE: grid, BACK: mb.build_return_grid(reference, config)},
             "doors": dict(zip(ds.DOOR_LABELS, ds.door_positions(reference, config))),
-            "maze_box": maze_box(config)}
+            "maze_box": maze_box(config),
+            "clearance_px": clearance(config)}
 
 
 def maze_box(config: dict) -> tuple[float, float, float, float]:
@@ -124,34 +125,40 @@ def maze_box(config: dict) -> tuple[float, float, float, float]:
     return float(x0), float(y0), float(x1), float(y1)
 
 
-def plan_leg(grid: np.ndarray, doors: dict, start: str, goal: str) -> list[tuple[int, int]]:
+def plan_leg(grid: np.ndarray, doors: dict, start: str, goal: str, clearance_px: float = 0.0) -> list[tuple[int, int]]:
     """Door to door with astar.plan_route. Its letters A, B, C, D are the gaps in the order of
     the list it gets (top to bottom, left to right, like find_openings), which is the order of
     the doors a, b, c, d. The door positions come from door_selector.door_positions, which
     ignores false gaps (glare, shadows) that find_openings can add."""
     try:
-        return astar.plan_route(grid, [doors[k] for k in ds.DOOR_LABELS], start, goal)
+        return astar.plan_route(grid, [doors[k] for k in ds.DOOR_LABELS], start, goal,
+                                clearance_px=clearance_px)
     except ValueError as e:
         raise RouteError(str(e)) from e
 
 
-def plan(grid: np.ndarray, start_px, goal_px) -> list[tuple[int, int]]:
+def plan(grid: np.ndarray, start_px, goal_px, clearance_px: float = 0.0) -> list[tuple[int, int]]:
     """From any point (the marble) to a door: replanning."""
-    return astar.plan_path(grid, start_px, goal_px)
+    return astar.plan_path(grid, start_px, goal_px, clearance_px=clearance_px)
 
 
-def next_target(path, pos, config: dict) -> tuple[tuple[int, int], bool]:
-    p = config["planning"]
-    return astar.get_next_target(path, pos, float(p["lookahead_px"]), float(p["replan_threshold_px"]))
+def clearance(config: dict) -> float:
+    return float(config["planning"].get("clearance_px", 0.0))
 
 
-def tilt(pos, vel, target, dt: float, config: dict) -> tuple[float, float]:
+def next_reference(path, pos, config: dict) -> tuple[dict, bool]:
+    """Lookahead target and speed along the path: straights without stopping, slower in corners."""
+    return astar.path_reference(path, pos, config)
+
+
+def tilt(pos, vel, ref: dict, dt: float, config: dict) -> tuple[float, float]:
     """PID output, already smoothed and rate-limited (control.output_tau_s, max_rate_deg_s)."""
-    return pid.compute_tilt(pos, vel, target, dt, config)
+    return pid.compute_tilt(pos, vel, ref["target"], dt, config, ref)
 
 
 def ease_level(dt: float, config: dict) -> tuple[float, float]:
     """One step of a slow return to flat, at the same rate limit as the control."""
+    estimator.lost(dt)
     return pid.smooth_output(0.0, 0.0, dt, config)
 
 
@@ -210,11 +217,35 @@ def build_route(labels: list[str], maps: dict) -> list[Leg]:
             raise RouteError(f"leg {i + 1}: door {a} twice in a row")
         kind = MAZE if i % 2 == 0 else BACK
         leg = Leg(i, kind, a, b, maps["doors"][a], maps["doors"][b])
-        leg.path = plan_leg(maps["grid"][kind], maps["doors"], a, b)
+        leg.path = plan_leg(maps["grid"][kind], maps["doors"], a, b, maps.get("clearance_px", 0.0))
         if not leg.path:
             raise RouteError(f"leg {i + 1} {leg.name}: no path")
         legs.append(leg)
     return legs
+
+
+def plan_from_marble(pos, leg: Leg, maps: dict, config: dict) -> list[tuple[int, int]]:
+    """Path from the marble to the goal of `leg`. If the marble is on the other side of the maze
+    wall, it goes through a door first: planning on the grid of the leg alone would begin on the
+    other side and push the marble against the wall. A maze leg must enter by its start door; on
+    the way back the marble can fall into the maze through any door, and leaves by the one that
+    makes the shortest path."""
+    x0, y0, x1, y1 = maps["maze_box"]
+    in_maze = x0 < pos[0] < x1 and y0 < pos[1] < y1
+    c = clearance(config)
+    if in_maze == (leg.kind == MAZE) or leg.start not in maps["doors"]:
+        return plan(maps["grid"][leg.kind], pos, leg.goal_px, c)
+    doors = [leg.start_px] if leg.kind == MAZE else list(maps["doors"].values())
+    best, best_length = [], np.inf
+    for door in doors:
+        to_door = plan(maps["grid"][MAZE if in_maze else BACK], pos, door, c)
+        rest = [door] if door == leg.goal_px else plan(maps["grid"][leg.kind], door, leg.goal_px, c)
+        if to_door and rest:
+            path = to_door + rest[1:]
+            length = float(np.hypot(*np.diff(np.asarray(path, dtype=float), axis=0).T).sum())
+            if length < best_length:
+                best, best_length = path, length
+    return best or plan(maps["grid"][leg.kind], pos, leg.goal_px, c)
 
 
 def approach_leg(pos, goal: str, maps: dict, config: dict) -> Leg | None:
@@ -230,7 +261,7 @@ def approach_leg(pos, goal: str, maps: dict, config: dict) -> Leg | None:
     near_door = min(np.hypot(pos[0] - x, pos[1] - y) for x, y in doors.values()) <= float(gc["door_radius_px"])
     kind = MAZE if in_maze and not near_door else BACK
     leg = Leg(0, kind, "here", goal, (int(pos[0]), int(pos[1])), doors[goal])
-    leg.path = plan(maps["grid"][kind], pos, leg.goal_px)
+    leg.path = plan(maps["grid"][kind], pos, leg.goal_px, clearance(config))
     if not leg.path:
         raise RouteError(f"no path from the marble to door {goal} ({kind})")
     return leg
@@ -448,7 +479,7 @@ class Game:
         leg.t_start = t
         found, pos, _ = self.ball
         if found:
-            leg.path = plan(self.maps["grid"][leg.kind], pos, leg.goal_px) or leg.path
+            leg.path = plan_from_marble(pos, leg, self.maps, self.cfg) or leg.path
         pid.reset_pid()
         self._in_goal_since = None
         self.goto(PLAYING if leg.kind == MAZE else RETURN, t, f"leg {leg.index + 1}/{len(self.legs)} {leg.name}")
@@ -475,15 +506,16 @@ class Game:
             self._finish_leg(t, done)
             return
 
-        self.target, needs_replan = next_target(leg.path, pos, self.cfg)
+        ref, needs_replan = next_reference(leg.path, pos, self.cfg)
         if needs_replan and t - self._last_replan >= float(self.gc["replan_interval_s"]):
             self._last_replan = t
-            path = plan(self.maps["grid"][leg.kind], pos, leg.goal_px)
+            path = plan_from_marble(pos, leg, self.maps, self.cfg)
             if path:
                 leg.path = path
-                self.target, _ = next_target(leg.path, pos, self.cfg)
+                ref, _ = next_reference(leg.path, pos, self.cfg)
                 self.log.event(t, self.state, f"replanned ({len(path)} points)")
-        self.command = tilt(pos, vel, self.target, dt, self.cfg)
+        self.target = ref["target"]
+        self.command = tilt(pos, vel, ref, dt, self.cfg)
         self.bridge.send_tilt(*self.command)
         self.message = f"leg {leg.index + 1}/{len(self.legs)} {leg.name}"
 
@@ -548,7 +580,9 @@ class Game:
             cv2.putText(img, label, (x - 7, y + 7), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 0), 2)
         found, pos, _ = self.ball
         if found:
-            cv2.circle(img, (int(pos[0]), int(pos[1])), int(self.cfg["board"]["ball_radius_px"]), (0, 255, 255), 2)
+            seen = bt.apparent_px(pos, self.cfg)         # on the marble as the camera sees it
+            cv2.circle(img, (int(round(seen[0])), int(round(seen[1]))), int(self.cfg["board"]["ball_radius_px"]),
+                       (0, 255, 255), 2, cv2.LINE_AA)
         if self.leg is not None and self.state in (PLAYING, RETURN):
             cv2.circle(img, self.leg.goal_px, int(self.gc["door_radius_px"]), (0, 0, 255), 2)
         if self.target is not None and self.state in (PLAYING, RETURN):
@@ -617,6 +651,9 @@ def wait_empty_board(cam: Camera, window: str) -> bool:
         img = canvas.copy() if canvas is not None else np.zeros((661, 640, 3), np.uint8)
         text = ("Remove the marble and hands, SPACE to build the map, Q cancel"
                 if canvas is not None else "Board not found")
+        ready = canvas is not None and hg.orientation_confirmed()      # never build an upside-down map
+        if canvas is not None and not ready:
+            text = "Checking the board orientation (the 3 entrances must be visible)..."
         cv2.putText(img, text, (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 2)
         cv2.imshow(window, img)
         if first:                                     # in front of the terminal
@@ -626,7 +663,7 @@ def wait_empty_board(cam: Camera, window: str) -> bool:
         key = cv2.waitKey(1) & 0xFF
         if key in (ord("q"), KEY_ESC):
             return False
-        if key == KEY_SPACE and canvas is not None:
+        if key == KEY_SPACE and ready:
             return True
 
 

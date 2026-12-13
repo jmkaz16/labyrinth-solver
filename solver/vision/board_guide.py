@@ -4,6 +4,8 @@ Shows the camera image with the centering/scale zone and verifies that:
   1. All 4 red maze corners are cleanly detected and within the camera margin.
   2. The 3-entrance FRONT side is automatically identified and mapped to the canvas top (-Y),
      regardless of the physical rotation (0-360 deg) of the board/platform under the camera.
+  3. The camera height is NOT critical: the homography rescales the board, so any size between
+     homography.guide_scale_min and guide_scale_max is fine while the whole board is in view.
 
     target_layout(config, frame_size)   -> centering & scale reference box in the camera image
     check_placement(frame, config)      -> dict with corners, errors, orientation and hints
@@ -28,7 +30,8 @@ from vision import homography as hg  # noqa: E402
 SIDES = ("top", "right", "bottom", "left")      # clockwise, canvas sides of the red frame
 ENTRANCE_SIDE = 0                               # the 3 entrances (FRONT) must end up at canvas top
 DOOR_MM = 20.0                                  # maze door (gap in the red frame) width
-SCALE_TOL = 0.08                                # +-8 % size before asking to move the camera
+SCALE_MIN, SCALE_MAX = 0.7, 1.3                 # default size range accepted (1 = guide_px_per_mm)
+FRAME_MARGIN_PX = 5                             # the whole board must be at least this far inside the image
 ORIENTATION_EVERY = 10                          # frames between orientation checks in the live loop
 
 
@@ -45,14 +48,30 @@ def _canvas_ppm(config: dict) -> float:
     return np.ptp(np.asarray(b["aruco_dst_pts"], dtype=np.float64)[:, 0]) / float(b["width_mm"])
 
 
+def _perimeter(q: np.ndarray) -> float:
+    q = np.asarray(q, dtype=np.float64)
+    return float(np.linalg.norm(np.roll(q, -1, axis=0) - q, axis=1).sum())
+
+
+def _scale_range(config: dict) -> tuple[float, float]:
+    h = config["homography"]
+    return float(h.get("guide_scale_min", SCALE_MIN)), float(h.get("guide_scale_max", SCALE_MAX))
+
+
+def board_scale(corners: np.ndarray, config: dict) -> float:
+    """Board size in the image compared with guide_px_per_mm (1 = same, > 1 = camera closer)."""
+    ppm = _perimeter(corners) / _perimeter(config["board"]["red_corner_dst_px"]) * _canvas_ppm(config)
+    return ppm / float(config["homography"].get("guide_px_per_mm", 2.5))
+
+
 def target_layout(
     config: dict,
     frame_size: tuple[int, int] = (1280, 720),
     detected_corners: np.ndarray | None = None,
 ) -> dict:
     """Target reference in the camera image:
-    If `detected_corners` are given, aligns the target box to the board's current rotation angle
-    so the user only needs to center the board and adjust camera height (scale)."""
+    If `detected_corners` are given, the target box takes the board's current rotation angle and
+    size (inside the accepted range), so the user only needs to center the board."""
     b, h = config["board"], config["homography"]
     outline = np.asarray(b["aruco_dst_pts"], dtype=np.float64)
     red = np.asarray(b["red_corner_dst_px"], dtype=np.float64)
@@ -65,6 +84,7 @@ def target_layout(
         v_det = detected_corners[1] - detected_corners[0]
         v_can = red[1] - red[0]
         angle_rad = float(np.arctan2(v_det[1], v_det[0]) - np.arctan2(v_can[1], v_can[0]))
+        scale *= float(np.clip(board_scale(detected_corners, config), *_scale_range(config)))
     else:
         angle_rad = float(h.get("corner_rotation", 0)) * (np.pi / 2.0)
 
@@ -115,22 +135,36 @@ def detect_orientation(frame: np.ndarray, H: np.ndarray, config: dict) -> dict:
     return {"ok": m == ENTRANCE_SIDE, "entrance_side": SIDES[m], "doors": doors, "fractions": fr}
 
 
-def assess(corners: np.ndarray, target: np.ndarray, tol_px: float) -> dict:
-    """Compares detected corners with the centered/scaled target. Returns errors and text hints."""
+def board_in_view(H: np.ndarray, config: dict, frame_size: tuple[int, int]) -> bool:
+    """True when the whole board outline (blue lane included) is inside the camera image."""
+    outline = np.float32(config["board"]["aruco_dst_pts"])[None]
+    p = cv2.perspectiveTransform(outline, np.linalg.inv(H))[0]
+    limit = np.array(frame_size) - FRAME_MARGIN_PX
+    return bool((p >= FRAME_MARGIN_PX).all() and (p <= limit).all())
+
+
+def assess(corners: np.ndarray, target: np.ndarray, tol_px: float, scale: float,
+           scale_range: tuple[float, float], in_view: bool = True) -> dict:
+    """Compares detected corners with the target and the board size with the accepted range.
+    A board partly out of the image is only a warning (a turned board can lose a lane corner).
+    Returns errors and text hints."""
     corners, target = np.asarray(corners, np.float64), np.asarray(target, np.float64)
     err = np.linalg.norm(corners - target, axis=1)
     shift = target.mean(axis=0) - corners.mean(axis=0)          # how the board has to move
-    per = lambda q: np.linalg.norm(np.roll(q, -1, axis=0) - q, axis=1).sum()  # noqa: E731
-    scale = per(corners) / per(target)
+    size_ok = scale_range[0] <= scale <= scale_range[1]
     hints = []
-    if abs(scale - 1) > SCALE_TOL:
-        hints.append(f"board {abs(scale - 1):.0%} too {'big: RAISE' if scale > 1 else 'small: LOWER'} the camera")
+    if scale < scale_range[0]:
+        hints.append("board too small: LOWER the camera")
+    elif scale > scale_range[1]:
+        hints.append("board too big: RAISE the camera")
+    elif not in_view:
+        hints.append("board partly out of the image: center it or RAISE the camera")
     if abs(shift[0]) > tol_px / 2:
         hints.append(f"center board: move {'RIGHT' if shift[0] > 0 else 'LEFT'} {abs(shift[0]):.0f} px")
     if abs(shift[1]) > tol_px / 2:
         hints.append(f"center board: move {'DOWN' if shift[1] > 0 else 'UP'} {abs(shift[1]):.0f} px")
     return {"corner_error_px": err, "max_error_px": float(err.max()), "shift_px": shift,
-            "scale": float(scale), "aligned": bool(err.max() <= tol_px), "hints": hints}
+            "scale": float(scale), "aligned": bool(err.max() <= tol_px and size_ok), "hints": hints}
 
 
 def check_placement(frame: np.ndarray, config: dict, with_orientation: bool = True) -> dict:
@@ -146,7 +180,9 @@ def check_placement(frame: np.ndarray, config: dict, with_orientation: bool = Tr
     corners = hg.get_last_corners()
     target = target_layout(config, (frame.shape[1], frame.shape[0]), corners)
     res = {"found": True, "corners": corners, "target": target, "H": H}
-    res.update(assess(corners, target["red"], float(config["homography"].get("guide_tolerance_px", 25))))
+    res.update(assess(corners, target["red"], float(config["homography"].get("guide_tolerance_px", 25)),
+                      board_scale(corners, config), _scale_range(config),
+                      board_in_view(H, config, (frame.shape[1], frame.shape[0]))))
     res["orientation"] = detect_orientation(frame, H, config) if with_orientation else None
     o = res["orientation"]
     if o is not None and o["ok"] is False:
@@ -178,7 +214,7 @@ def draw_guide(frame: np.ndarray, res: dict) -> np.ndarray:
                                 tipLength=0.2)
     lines = (["READY - press ENTER"] if res.get("ready") else []) + res["hints"]
     if res.get("found"):
-        lines.append(f"max corner error {res['max_error_px']:.0f} px | rot_shift={hg.get_orientation_shift()}")
+        lines.append(f"max corner error {res['max_error_px']:.0f} px | size {res['scale']:.0%} | rot_shift={hg.get_orientation_shift()}")
     for i, s in enumerate(lines):
         cv2.putText(view, s, (15, 30 + 26 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 0), 4)
         cv2.putText(view, s, (15, 30 + 26 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.65, col if i == 0 else (255, 255, 255), 2)

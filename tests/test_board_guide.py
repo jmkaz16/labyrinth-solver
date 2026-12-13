@@ -44,7 +44,8 @@ class BoardGuideTestCase(unittest.TestCase):
     def setUp(self):
         self.cfg = load_config()
         self.cfg["homography"].update(corner_rotation=0, guide_px_per_mm=2.5,
-                                      guide_center_px=[640, 360], guide_tolerance_px=25)
+                                      guide_center_px=[640, 360], guide_tolerance_px=25,
+                                      guide_scale_min=0.7, guide_scale_max=1.3)
         self.canvas = make_canvas(self.cfg)
         self.target = bg.target_layout(self.cfg, CAMERA_SIZE)
         hg.reset_homography()
@@ -85,12 +86,22 @@ class TestPlacement(BoardGuideTestCase):
         self.assertIn("LEFT", text)
         self.assertIn("UP", text)
 
-    def test_too_big_asks_to_raise_camera(self):
+    def scaled(self, k):
         c = self.target["board"].mean(axis=0)
-        res = self.check(c + 1.12 * (self.target["board"] - c))
-        self.assertFalse(res["ready"])
+        return self.check(c + k * (self.target["board"] - c))
+
+    def test_camera_height_is_not_critical(self):
+        for k in (0.75, 0.85, 1.0, 1.1, 1.2):
+            with self.subTest(scale=k):
+                res = self.scaled(k)
+                self.assertAlmostEqual(res["scale"], k, delta=0.02)
+                self.assertTrue(res["orientation"]["ok"])
+                self.assertTrue(res["ready"], res["hints"])
+
+    def test_board_out_of_the_image_asks_to_raise_camera(self):
+        res = self.scaled(1.27)                              # blue lane cut, red maze still in view
+        self.assertTrue(res["found"])
         self.assertIn("RAISE", " ".join(res["hints"]))
-        self.assertAlmostEqual(res["scale"], 1.12, delta=0.02)
 
     def test_board_upside_down_auto_aligns_to_top(self):
         res = self.check(np.roll(self.target["board"], 2, axis=0))   # 180 deg
@@ -106,6 +117,29 @@ class TestPlacement(BoardGuideTestCase):
         self.assertTrue(res["found"])
         self.assertTrue(res["orientation"]["ok"])
         self.assertEqual(res["orientation"]["entrance_side"], "top")
+        self.assertTrue(res["ready"], res["hints"])
+
+    def test_too_small_asks_to_lower_camera(self):
+        res = self.scaled(0.6)
+        self.assertFalse(res["ready"])
+        self.assertIn("LOWER", " ".join(res["hints"]))
+
+    def test_slightly_turned_board_is_ready(self):           # any angle is accepted
+        c = self.target["board"].mean(axis=0)
+        a = np.radians(4)                                    # 4 deg clockwise in the image
+        R = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+        res = self.check((self.target["board"] - c) @ R.T + c)
+        self.assertTrue(res["ready"], res["hints"])
+
+    def test_board_upside_down_is_auto_oriented(self):
+        res = self.check(np.roll(self.target["board"], 2, axis=0))   # same place, turned 180 deg
+        self.assertEqual(hg.get_orientation_shift(), 2)
+        self.assertTrue(res["ready"], res["hints"])
+
+    def test_board_turned_90_deg_is_auto_oriented(self):
+        c = self.target["board"].mean(axis=0)
+        res = self.check(c + bg._rotate_rad(self.target["board"] - c, np.pi / 2))
+        self.assertEqual(hg.get_orientation_shift(), 1)
         self.assertTrue(res["ready"], res["hints"])
 
     def test_no_board_gives_a_hint(self):

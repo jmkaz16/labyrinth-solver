@@ -15,7 +15,7 @@ SOLVER_DIR = Path(__file__).resolve().parents[1]
 if str(SOLVER_DIR) not in sys.path:
     sys.path.insert(0, str(SOLVER_DIR))
 
-from solver.control import compute_tilt, desired_velocity, reset_output, reset_pid, smooth_output
+from solver.control.pid import compute_tilt, desired_velocity, reset_output, reset_pid, smooth_output
 from solver.utils import load_config
 
 DT = 1.0 / 30.0  # 30 Hz control loop (SPEC section 3)

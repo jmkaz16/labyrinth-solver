@@ -145,6 +145,19 @@ def correct_parallax(p: np.ndarray, nadir: np.ndarray, height_mm: float, depth_m
     return nadir + (np.asarray(p, dtype=float) - nadir) * (height_mm + depth_mm) / height_mm
 
 
+def apparent_px(pos: tuple[float, float], config: dict) -> tuple[float, float]:
+    """Where the marble is SEEN in the canvas image: the parallax correction undone. Only for
+    drawing; the control uses the corrected position returned by track_ball."""
+    tc = _cfg(config)
+    geo = camera_geometry(config) if tc["parallax_correction"] else None
+    if geo is None:
+        return float(pos[0]), float(pos[1])
+    nadir, height_mm = geo
+    depth = float(tc["wall_height_mm"]) - float(tc["ball_diameter_mm"]) / 2
+    x, y = nadir + (np.asarray(pos, dtype=float) - nadir) * height_mm / (height_mm + depth)
+    return float(x), float(y)
+
+
 # --------------------------------------------------------------------------- API
 def track_ball(
     warped_frame: np.ndarray,

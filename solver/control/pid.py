@@ -49,10 +49,16 @@ Design choices:
 
 import math
 
+from . import estimator, lqr
+
+PUSH_AVERAGE_S = 0.3      # path following: the velocity is averaged over this time to know if it is stuck
+PUSH_RELEASE_S = 0.05     # ... and once it leaves, the push disappears this fast
+
 # Controller memory, shared between calls. reset_pid() puts it back to zero.
 _state = {
     "integral_x": 0.0,
     "integral_y": 0.0,
+    "mean_vel": [0.0, 0.0],   # path following: velocity averaged over PUSH_AVERAGE_S
     "breakaway": 0.0,     # velocity mode: extra tilt (deg) toward the target while stuck
 }
 
@@ -65,12 +71,14 @@ def reset_pid() -> None:
     _state["integral_x"] = 0.0
     _state["integral_y"] = 0.0
     _state["breakaway"] = 0.0
+    _state["mean_vel"] = [0.0, 0.0]
 
 
 def reset_output(pitch: float = 0.0, roll: float = 0.0) -> None:
     """Tells smooth_output where the platform is now (default: level)."""
     _output["pitch"] = float(pitch)
     _output["roll"] = float(roll)
+    estimator.reset()
 
 
 def _clamp(value: float, limit: float) -> float:
@@ -114,13 +122,18 @@ def compute_tilt(
     current_vel_px_s: tuple[float, float],
     target_px: tuple[int, int],
     dt: float,
-    config: dict
+    config: dict,
+    ref: dict | None = None
 ) -> tuple[float, float]:
     """Returns (pitch, roll) in real tilt degrees (float), clamped to [-max_tilt_deg, +max_tilt_deg]
-    and smoothed by smooth_output()."""
+    and smoothed by smooth_output(). `ref` = planning.astar.path_reference(): with it the marble
+    follows the path at the speed of each stretch (see _path_tilt) instead of stopping at target_px."""
     control = config["control"]
     limit = float(control["max_tilt_deg"])
-    if control.get("mode", "position") == "velocity":
+    if ref is not None and control.get("mode", "position") in ("velocity", "lqr"):
+        pitch, roll = _path_tilt(current_pos_px, current_vel_px_s, ref, dt, config, limit)
+        return smooth_output(pitch, roll, dt, config)
+    if control.get("mode", "position") in ("velocity", "lqr"):
         pitch, roll = _velocity_tilt(current_pos_px, current_vel_px_s, target_px, dt, control, limit)
         return smooth_output(pitch, roll, dt, config)
 
@@ -177,6 +190,48 @@ def _velocity_tilt(pos, vel, target, dt: float, control: dict, limit: float) -> 
     return -_clamp(ty, limit), _clamp(tx, limit)
 
 
+def _path_tilt(pos, vel, ref: dict, dt: float, config: dict, limit: float) -> tuple[float, float]:
+    """Path following, modes "velocity" (PI on the speed) and "lqr". Returns (pitch, roll).
+
+    Both use the delay-compensated state of control.estimator, the speed of path_reference() and the
+    breakaway tilt of a stopped marble; only the feedback law is different."""
+    control = config["control"]
+    p, v, disturbance = estimator.update(pos, vel, dt, config)
+    model = estimator.settings(control)
+    ex, ey = ref["target"][0] - p[0], ref["target"][1] - p[1]
+    d = math.hypot(ex, ey) or 1.0
+    aim = (ex / d, ey / d)
+
+    if control.get("mode") == "lqr":
+        vd = (ref["direction"][0] * ref["speed"], ref["direction"][1] * ref["speed"])
+        u = lqr.track(p, v, ref["point"], vd, model["accel_px_s2_per_deg"], control)
+    else:
+        vd = (aim[0] * ref["speed"], aim[1] * ref["speed"])
+        kv = float(control.get("kv", 0.01))
+        u = (kv * (vd[0] - v[0]), kv * (vd[1] - v[1]))
+    comp = float(control.get("disturbance_gain", 1.0))
+    # A rolling marble never needs the full tilt. With the delay, 5 deg add 300 px/s before the
+    # image shows anything: that fed a full-tilt oscillation between two walls.
+    rolling = min(limit, float(control.get("rolling_max_tilt_deg", limit)))
+    u = [_clamp(u[k] - comp * disturbance[k], rolling) for k in (0, 1)]
+
+    # Push: while the marble goes nowhere (static friction, 1 to 3 deg depending on the place, a dip
+    # of the floor, a wall end) an extra tilt toward the target grows, and it is dropped as soon as
+    # the marble leaves. The velocity is averaged: a marble shaking in a corner is fast but stays.
+    dt = max(0.0, float(dt))
+    mean = _state["mean_vel"]
+    for k in (0, 1):
+        mean[k] += (float(vel[k]) - mean[k]) * dt / (PUSH_AVERAGE_S + dt)
+    b = _state["breakaway"]
+    if math.hypot(*mean) < float(control.get("stuck_speed_px_s", 15.0)):
+        b = min(limit, b + float(control.get("breakaway_rate_deg_s", 3.0)) * dt)
+    else:
+        b -= b * min(1.0, dt / PUSH_RELEASE_S)
+    _state["breakaway"] = b
+    u = [u[k] + b * aim[k] for k in (0, 1)]
+    return -_clamp(u[1], limit), _clamp(u[0], limit)
+
+
 def smooth_output(pitch: float, roll: float, dt: float, config: dict) -> tuple[float, float]:
     """Moves the last tilt sent toward (pitch, roll): low-pass (output_tau_s), then at most
     max_rate_deg_s * dt per call, clamped to max_tilt_deg. Also used to level the platform
@@ -205,4 +260,5 @@ def smooth_output(pitch: float, roll: float, dt: float, config: dict) -> tuple[f
         value = _clamp(value, limit)
         _output[key] = value
         out.append(value)
+    estimator.record(out[0], out[1])
     return out[0], out[1]
