@@ -31,6 +31,18 @@ def demo_config(config: dict) -> dict:
     return c
 
 
+def draw_board(photo: np.ndarray, pos, config: dict) -> np.ndarray:
+    """Rectified image of the board with the marble on it (pos None: empty)."""
+    img = photo.copy()
+    if pos is not None:
+        p = tuple(int(round(v * 16)) for v in pos)
+        r = int(config["board"]["ball_radius_px"])
+        cv2.circle(img, (p[0] + 80, p[1] + 80), r * 16, (175, 180, 182), -1, cv2.LINE_AA, 4)
+        cv2.circle(img, p, r * 16, (122, 205, 62), -1, cv2.LINE_AA, 4)
+        cv2.circle(img, (p[0] - 112, p[1] - 112), 4 * 16, (205, 245, 190), -1, cv2.LINE_AA, 4)
+    return img
+
+
 class DemoWorld:
     """The marble on the board. Canvas pixels and seconds."""
 
@@ -47,6 +59,10 @@ class DemoWorld:
         smooth = [cv2.GaussianBlur(r.normal(size=photo.shape[:2]).astype(np.float32), (0, 0), 25) for _ in range(2)]
         self.bump = [0.3 * b / b.std() for b in smooth]
         self.radius = float(config["board"]["ball_radius_px"]) - 3.0
+        self.reset()
+
+    def reset(self) -> None:
+        """No marble, flat and still."""
         self.pos: np.ndarray | None = None
         self.vel = np.zeros(2)
         self.tilt = np.zeros(2)
@@ -132,14 +148,7 @@ class DemoCamera:
         return ((red - c) @ turn.T * (1 - 0.06 * k) + c + np.array([95, -38]) * k).astype(np.float32)
 
     def board(self) -> np.ndarray:
-        img = self.photo.copy()
-        if self.world.pos is not None:
-            p = tuple(int(round(v * 16)) for v in self.world.pos)
-            r = int(self.cfg["board"]["ball_radius_px"])
-            cv2.circle(img, (p[0] + 80, p[1] + 80), r * 16, (175, 180, 182), -1, cv2.LINE_AA, 4)
-            cv2.circle(img, p, r * 16, (122, 205, 62), -1, cv2.LINE_AA, 4)
-            cv2.circle(img, (p[0] - 112, p[1] - 112), 4 * 16, (205, 245, 190), -1, cv2.LINE_AA, 4)
-        return img
+        return draw_board(self.photo, self.world.pos, self.cfg)
 
     def read(self):
         wait = self._next - time.monotonic()

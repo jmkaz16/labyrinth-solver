@@ -23,6 +23,8 @@ python solver/gui.py            # graphical interface, or double click on labyri
 python solver/gui.py --demo     # the same without camera or Arduino
 ```
 
+In the **Versus** screen a person can try to beat the machine, on the real platform or in the simulation.
+
 See [docs/gui.md](docs/gui.md). `python solver/main.py` plays without the interface.
 
 ## PS3 gamepad

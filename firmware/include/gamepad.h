@@ -4,6 +4,8 @@
 //  The gamepad is off until the PC asks for it with G1, so everything else works
 //  as before. G0, or any other command that moves the platform, gives the
 //  control back to the PC.
+//  With G2 the gamepad only reports and never moves the servos: the PC decides
+//  what to do with it (Versus screen of the GUI), also while it sends <p,r>.
 //
 //  Controls (drawing: solver/ui/web/img/gamepad.svg)
 //    left stick    tilt                     right stick   shift
@@ -35,6 +37,7 @@
 #define GAMEPAD_RATE 260         // fastest change (units per second): avoids jerks
 #define GAMEPAD_UPDATE_MS 20     // one servo period
 #define GAMEPAD_REPORT_MS 50     // line for the GUI
+#define GAMEPAD_LISTEN_MS 20     // the same with G2, where the PC plays with it
 #define GAMEPAD_SILENT_MS 500    // without data for this long = connection lost, go flat
 #define GAMEPAD_RELEASE_MS 1000  // SELECT held to release the servos
 
@@ -51,5 +54,9 @@ void gamepadStop(Stewart& platform);
 
 // Every loop() while the gamepad has the control. Never blocks.
 void gamepadUpdate(Stewart& platform);
+
+// G2: starts Bluetooth, nothing moves. Then gamepadListenUpdate() in every loop().
+bool gamepadListen();
+void gamepadListenUpdate(Stewart& platform);
 
 #endif

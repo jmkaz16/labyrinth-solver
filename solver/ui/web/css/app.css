@@ -48,7 +48,7 @@ nav button[aria-current] { background: var(--blush); color: var(--red-ink); }
 /* ------------------------------------------------------------ screens */
 main { flex: 1; min-height: 0; position: relative; }
 .screen { position: absolute; inset: 0; display: none; gap: 14px; padding: 14px; }
-body[data-screen=play] #play, body[data-screen=setup] #setup, body[data-screen=platform] #platform, body[data-screen=lab] #lab { display: flex; animation: in .45s var(--ease); }
+body[data-screen=play] #play, body[data-screen=versus] #versus, body[data-screen=setup] #setup, body[data-screen=platform] #platform, body[data-screen=lab] #lab { display: flex; animation: in .45s var(--ease); }
 @keyframes in { from { opacity: 0; transform: translateY(8px); } }
 .side { width: 300px; flex: none; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--rose) transparent; border-radius: 24px; }
 .side > * { flex: none; }
@@ -134,6 +134,23 @@ svg text { font-family: var(--sans); font-weight: 600; }
 .log div { padding: 3px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .log div:first-child { border: 0; }
 .log.mono { font-family: var(--mono); background: var(--cream-2); border-radius: 14px; padding: 8px 12px; height: 150px; margin-bottom: 8px; }
 .log.mono div { border: 0; padding: 0; } .log.mono .tx { color: var(--red-ink); }
+
+/* ------------------------------------------------------------ versus */
+#vs-scene { position: absolute; inset: 0; } #vs-scene canvas { display: block; }
+.vs-doors { display: grid; grid-template-columns: 46px repeat(4, 1fr); gap: 6px; align-items: center; margin-top: 8px; font-size: 13px; color: var(--ink-2); }
+.vs-doors button { border: 0; border-radius: 14px; height: 42px; background: rgba(255, 251, 246, .85); font: 560 18px/1 var(--serif); } .vs-doors button:hover:not(:disabled) { background: var(--blush-2); } .vs-doors button[aria-pressed=true] { background: var(--red); color: #fff; }
+.mode[aria-pressed=true] { border-color: var(--red); background: var(--paper); }
+#vs-options .kicker.gap { margin-top: 16px; }
+.vs-top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 20px; padding: 12px 22px; }
+.vs-next b { color: var(--red-deep); font: 560 26px/1 var(--serif); } .vs-next small { display: block; color: var(--ink-2); font-size: 13px; }
+.vs-clock b { font: 400 50px/1 var(--mono); letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.vs-pace { text-align: right; font-size: 13px; color: var(--ink-2); } .vs-bar { height: 8px; margin-top: 6px; border-radius: 8px; background: var(--cream-3); overflow: hidden; } .vs-bar i { display: block; height: 100%; width: 0; border-radius: 8px; background: var(--blue); } .vs-bar i.late { background: var(--red); }
+#vs-ghost-row { flex-wrap: nowrap; align-items: start; } #vs-ghost { margin: 2px 0 0; flex: none; }
+.vs-count { position: absolute; inset: 0; display: grid; place-items: center; font: 560 190px/1 var(--serif); font-variation-settings: "SOFT" 100; color: var(--red); pointer-events: none; text-shadow: 0 0 40px #fffaf5, 0 0 12px #fffaf5; z-index: 3; } .vs-count:empty { display: none; }
+.vs-stick { width: 92px; height: 92px; border-radius: 50%; background: rgba(255, 251, 246, .92); border: 2px solid var(--rose); } .vs-stick i { position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px; border-radius: 50%; background: var(--red); }
+.vs-score { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: end; text-align: center; } .vs-score b { display: block; font: 400 34px/1 var(--mono); letter-spacing: -.04em; font-variant-numeric: tabular-nums; } .vs-score span { font-size: 13px; color: var(--ink-2); } .vs-score i { font: italic 500 18px var(--serif); color: var(--red-deep); padding-bottom: 14px; }
+.vs-score .none { font: 500 13px/1.3 var(--sans); letter-spacing: 0; color: var(--ink-2); }
+.vs-leg { display: grid; grid-template-columns: 1fr 58px 58px; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); } .vs-leg:first-child { border: 0; color: var(--ink-2); font-size: 12px; } .vs-leg .num { text-align: right; } .vs-leg small { color: var(--muted); } .vs-leg.now { font-weight: 700; } .vs-leg .better { color: var(--ok); } .vs-leg .worse { color: var(--red-deep); }
 
 /* ------------------------------------------------------------ setup */
 .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }

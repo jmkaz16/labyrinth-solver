@@ -21,7 +21,8 @@ LOCAL = ("127.0.0.1", "localhost", "testserver")
 # only these can be asked from the page (camera_opened, for example, is internal)
 COMMANDS = {"camera", "port", "refresh", "screen", "guide", "accept_board", "recheck", "map", "check",
             "new_game", "pick", "key", "leave_game", "demo_marble", "stop", "move", "option",
-            "reset_options", "job", "stop_job", "gamepad"}
+            "reset_options", "job", "stop_job", "gamepad",
+            "versus", "versus_start", "versus_input", "versus_leave", "versus_pad"}
 
 
 def _is_local(headers) -> bool:

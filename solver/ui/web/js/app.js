@@ -3,6 +3,7 @@ import { $, $$, esc, html, store, live, onLive, connect, send, toast, ask, beep,
 import { PlatformScene } from "./scene.js";
 import "./platform.js";
 import { labShown } from "./lab.js";
+import { versusShown, versusTwin } from "./versus.js";
 
 const twin = new PlatformScene($("#twin"), { controls: true, distance: 0.6 });
 const PLAYING = ["PLAYING", "RETURN"];
@@ -12,8 +13,8 @@ let shown = "play", notesSeen = null, lastState = "IDLE", celebrated = null;
 export async function go(name) {
   const f = live.fast;
   if (name === shown) return true;
-  if (name === "platform" && f && f.state !== "IDLE") {
-    if (PLAYING.includes(f.state) && !await ask({ title: "Stop the <em>game</em>?", text: "The game and the manual control cannot move the platform at the same time. The platform goes flat first.", yes: "Stop the game" })) return false;
+  if (["platform", "versus"].includes(name) && f && f.state !== "IDLE") {
+    if (PLAYING.includes(f.state) && !await ask({ title: "Stop the <em>game</em>?", text: "The machine and a person cannot move the platform at the same time. The platform goes flat first.", yes: "Stop the game" })) return false;
     if (!await send("leave_game")) return false;
   }
   return send("screen", { name });
@@ -22,6 +23,7 @@ function show(name) {
   shown = name; document.body.dataset.screen = name;
   $$("nav button").forEach((b) => b.dataset.go === name ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   if (name === "lab") labShown();
+  if (name === "versus") versusShown();
 }
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) go(b.dataset.go); });
 
@@ -234,6 +236,7 @@ onLive((f, s, slow) => {
     if (g?.complete && f.state === "END_GAME" && celebrated !== g.log) { if (celebrated !== null) { confetti(); beep([523, 659, 784, 1047]); } celebrated = g.log; }
     else celebrated ??= "";
   }
+  versusTwin.active = shown === "versus" && !$("#vs-scene").hidden;
   twin.active = shown === "play" && $("#twin").closest("details").open;
   if (shown === "play") play(f, s, slow);
   if (shown === "setup") setup(f, s, slow);

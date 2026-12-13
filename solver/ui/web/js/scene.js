@@ -77,7 +77,7 @@ let model = null;
 const loadModel = () => (model ??= new GLTFLoader().loadAsync("models/platform.glb"));
 
 export class PlatformScene {
-  constructor(el, { controls = true, distance = 0.62 } = {}) {
+  constructor(el, { controls = true, distance = 0.62, look = 0.125 } = {}) {
     this.el = el; this.distance = distance;
     this.angles = [90, 90, 90, 90, 90, 90]; this.shown = [...this.angles]; this.pose = [0, 0, 0, 0, 0, 0];
     this.ball = null; this.active = false; this.dirty = true;
@@ -98,7 +98,7 @@ export class PlatformScene {
     this.camera = new THREE.PerspectiveCamera(32, 1, 0.01, 10);
     this.controls = new OrbitControls(this.camera, r.domElement);
     Object.assign(this.controls, { enabled: controls, enableDamping: true, enablePan: false, minDistance: 0.3, maxDistance: 1.5, maxPolarAngle: 1.62 });
-    this.controls.target.set(0, 0.125, 0);
+    this.controls.target.set(0, look, 0);
     this.controls.addEventListener("change", () => { this.dirty = true; });
     this.view("iso");
     new ResizeObserver(() => this.resize()).observe(el);
@@ -120,11 +120,14 @@ export class PlatformScene {
     this.mazeBox = box.clone().translate(new THREE.Vector3(0, -this.plate.position.y, 0));
     this.marble = new THREE.Mesh(new THREE.SphereGeometry(0.008, 32, 20), new THREE.MeshStandardMaterial({ color: 0x3fcf74, roughness: 0.25 }));
     this.marble.castShadow = true; this.marble.visible = false; this.plate.add(this.marble);
+    this.ghost = new THREE.Mesh(this.marble.geometry, new THREE.MeshStandardMaterial({ color: 0x2f6fa8, roughness: 0.4, transparent: true, opacity: 0.45 }));
+    this.ghost.visible = false; this.plate.add(this.ghost);
+    if (this.signs) this.doors(...this.signs);
     this.dirty = true;
   }
 
   view(name) {
-    const d = this.distance, p = { iso: [0.5, 0.55, 0.74], top: [0, 1.06, 0.001], front: [0, 0.2, 1.05], side: [1.05, 0.2, 0] }[name];
+    const d = this.distance, p = { iso: [0.5, 0.55, 0.74], top: [0, 1.06, 0.001], play: [0, 1.0, 0.36], front: [0, 0.2, 1.05], side: [1.05, 0.2, 0] }[name];
     this.camera.position.set(p[0] * d, p[1] * d, p[2] * d);
     this.controls.update(); this.dirty = true;
   }
@@ -137,8 +140,30 @@ export class PlatformScene {
     this.camera.updateProjectionMatrix(); this.dirty = true;
   }
 
-  /** angles: six servo degrees. ball: canvas px, or null. */
-  set(angles, ball) { this.angles = angles; this.ball = ball; }
+  /** angles: six servo degrees. ball and ghost (marble of the machine): canvas px, or null. */
+  set(angles, ball, ghost = null) { this.angles = angles; this.ball = ball; this.other = ghost; }
+
+  /** canvas px -> point of the plate: canvas x -> X, canvas y -> Z (door d at the front). */
+  onPlate(x, y, up) { return [this.mazeBox.min.x + (x - 20) * PX_M, this.mazeBox.min.y + 0.002 + up, this.mazeBox.min.z + (y - 20) * PX_M]; }
+
+  /** Letters over the doors; the next one in red. */
+  doors(list, next) {
+    const key = JSON.stringify([list, next]);
+    if (!this.plate) { this.signs = [list, next]; return; }
+    if (this.doorKey === key) return;
+    this.doorKey = key; this.letters?.forEach((m) => { m.material.map.dispose(); m.material.dispose(); m.removeFromParent(); });
+    this.letters = Object.entries(list ?? {}).map(([k, [x, y]]) => {
+      const c = document.createElement("canvas"), g = c.getContext("2d"), on = k === next; c.width = c.height = 128;
+      g.beginPath(); g.arc(64, 64, 56, 0, 7); g.fillStyle = on ? "#D2301E" : "#FFFBF6"; g.fill(); g.lineWidth = 7; g.strokeStyle = "#D2301E"; g.stroke();
+      g.fillStyle = on ? "#fff" : "#8E1D14"; g.font = "600 74px Fraunces, Georgia, serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(k, 64, 60);
+      const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace;
+      const m = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, toneMapped: false }));
+      const size = on ? 0.026 : 0.018; m.scale.set(size, size, 1);
+      m.position.set(...this.onPlate(x, y + (y < 330 ? -44 : 44), 0.03)); this.plate.add(m);
+      return m;
+    });
+    this.dirty = true;
+  }
 
   frame() {
     this.controls.update();
@@ -148,10 +173,10 @@ export class PlatformScene {
       if (moving > 0.05 || this.first === undefined) { this.first = 1; this.apply(); this.dirty = true; }
       const m = this.marble, b = this.ball;
       if (m.visible !== !!b) { m.visible = !!b; this.dirty = true; }
-      if (b) {                                      // canvas x -> X, canvas y -> Z (door d at the front)
-        m.position.set(this.mazeBox.min.x + (b[0] - 20) * PX_M, this.mazeBox.min.y + 0.002 + 0.011, this.mazeBox.min.z + (b[1] - 20) * PX_M);
-        this.dirty = true;
-      }
+      if (b) { m.position.set(...this.onPlate(...b, 0.011)); this.dirty = true; }
+      const o = this.other;
+      if (this.ghost.visible !== !!o) { this.ghost.visible = !!o; this.dirty = true; }
+      if (o) { this.ghost.position.set(...this.onPlate(...o, 0.011)); this.dirty = true; }
     }
     if (this.dirty) { this.dirty = false; this.renderer.render(this.scene, this.camera); }
   }

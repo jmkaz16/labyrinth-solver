@@ -144,7 +144,7 @@ Used in SELECT for `--mode select`. The user points at a door with a finger and 
   | `K\n` | Frame or command done |
   | `E,<reason>\n` | Error (bad format, unknown command) |
   | `# ...\n` | Information (boot, help, watchdog) |
-  | `@...\n` | Gamepad report, 20 per second while it is on (fields in `firmware/include/gamepad.h`) |
+  | `@...\n` | Gamepad report, 20 per second with `G1` and 50 with `G2` (fields in `firmware/include/gamepad.h`) |
 
 - **Flow control (PC):** stop-and-wait. The next frame is sent when `K` arrives or after `serial.timeout_comm` (50 ms). The port is opened with `timeout=0`, so nothing blocks the loop.
 - **Watchdog (Arduino):** if no control frame arrives for `WATCHDOG_TIMEOUT_MS` (250 ms), the platform ramps to flat in `WATCHDOG_RAMP_STEPS × WATCHDOG_RAMP_MS` (10 × 20 ms). The ramp is non-blocking.
@@ -158,6 +158,7 @@ Used in SELECT for `--mode select`. The user points at a door with a finger and 
   | `J<n>,<angle>` | Move a single servo |
   | `X` | Release all servos |
   | `G1` / `G0` | PS3 gamepad on / off (ESP32 only) |
+  | `G2` | The gamepad only reports and moves nothing, also while `<p,r>` frames arrive; `G0` ends it |
   | `?` | State and help |
   | Single letters | Original moves: `H` home, `f`/`b`/`l`/`r` tilt, `F`/`B`/`L`/`R` move, sequences… |
 
@@ -536,6 +537,7 @@ class SerialBridge:
 
 - **`stewart_gui.py`:** manual control GUI for every firmware command (buttons, sliders, keyboard). It uses the MANUAL state, so there is no watchdog. Options: `--port`, `--connect`, `--dry-run`. The Platform screen of `solver/gui.py` does the same with a 3D view.
 - **`build_platform_glb.py`:** builds the 3D model of the GUI from the CAD files. Only needed if the CAD changes.
+- **`build_sim_records.py`:** records the machine in the simulation of the Versus screen. Run it again if the control changes.
 
 ---
 
@@ -589,4 +591,5 @@ Run from the repository root with `python -m unittest discover -s tests` (170 te
 | `test_pid.py` | Signs, clamping, reset, velocity mode, output smoothing, friction, closed loop with latency and friction |
 | `test_serial_bridge.py`, `test_serial_link.py`, `test_units_per_deg.py` | Frames, ACK/timeout, unit conversion |
 | `test_ui.py` | GUI: servo model against the firmware, shared serial link, settings, past runs, demo game, STOP, web server |
+| `test_versus.py` | Versus screen: attempt rules, records of the machine, simulation that does not move the platform, gamepad |
 | `test_main.py` | Routes, start, legs, full tour, select approach legs, lost marble, keys, HUD |

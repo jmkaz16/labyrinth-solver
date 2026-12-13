@@ -99,7 +99,7 @@ class ServoModel:
         """Returns False if the firmware would answer with an error."""
         line = line.strip()
         self._steps, self.known = [], True
-        if line == "?":
+        if line in ("?", "G2"):
             return True
         if line == "G1":                    # from here on the ESP32 reports the servos itself
             self.angles, self.units = tuple(float(a) for a in POSES["H"]), (0, 0)

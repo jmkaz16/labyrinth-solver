@@ -36,6 +36,7 @@
 //    J<n>,<angle>        move only servo n (1-6) to an angle (0..180)
 //    X                   release all servos (no signal)
 //    G1 / G0             PS3 gamepad on / off (only ESP32, see gamepad.h)
+//    G2                  the gamepad only reports, it does not move anything (until G0)
 //    ?                   show state, current angles and this help
 //
 //  Replies: "K" = done, "E,<reason>" = error, "# ..." = information.
@@ -74,6 +75,9 @@ Stewart platform;
 
 enum State : uint8_t { STATE_IDLE, STATE_MANUAL, STATE_STREAMING, STATE_LEVELING, STATE_FAILSAFE, STATE_GAMEPAD };
 State state = STATE_IDLE;
+#ifdef ESP32
+bool listening = false;  // G2: the gamepad only reports, in any state
+#endif
 
 int curPitch = 0, curRoll = 0;  // last tilt applied in frame mode (units)
 unsigned long lastFrameMs = 0;
@@ -171,7 +175,7 @@ void printHelp() {
     Serial.println(F("# o circle  O tilt-rotation  m startup  z random  X release"));
     Serial.println(
         F("# <p,r> control with watchdog  I<p>,<r> tilt  M<p>,<r> displace (moveSmooth)  P<x>,<y> movePlatform"));
-    Serial.println(F("# J<n>,<ang> single servo  G1/G0 PS3 gamepad on/off (ESP32)"));
+    Serial.println(F("# J<n>,<ang> single servo  G1/G0 PS3 gamepad on/off, G2 only report (ESP32)"));
 }
 
 void printStatus() {
@@ -339,8 +343,21 @@ void handleLine(char* line) {
             break;
         case 'G':
 #ifdef ESP32
-            if (serialParseNumbers(line + 1, v, 1) != 1 || v[0] < 0 || v[0] > 1) {
-                serialSendError(F("usage: G1 or G0"));
+            if (serialParseNumbers(line + 1, v, 1) != 1 || v[0] < 0 || v[0] > 2) {
+                serialSendError(F("usage: G0, G1 or G2"));
+                return;
+            }
+            listening = false;
+            if (v[0] == 2) {
+                if (state == STATE_GAMEPAD) {
+                    gamepadStop(platform);
+                    enterManual();
+                }
+                listening = gamepadListen();
+                if (listening)
+                    serialSendAck();
+                else
+                    serialSendError(F("Bluetooth did not start"));
                 return;
             }
             if (v[0] == 1) {
@@ -353,7 +370,11 @@ void handleLine(char* line) {
                 serialSendAck();
                 return;
             }
-            if (state == STATE_GAMEPAD) gamepadStop(platform);
+            if (state != STATE_GAMEPAD) {  // nothing to stop: the platform is not touched
+                serialSendAck();
+                return;
+            }
+            gamepadStop(platform);
             break;
 #else
             serialSendError(F("the gamepad needs an ESP32"));
@@ -385,5 +406,6 @@ void loop() {
     updateRamp();
 #ifdef ESP32
     if (state == STATE_GAMEPAD) gamepadUpdate(platform);
+    if (listening) gamepadListenUpdate(platform);
 #endif
 }

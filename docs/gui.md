@@ -20,10 +20,11 @@ but only one program can use the port and the camera at a time.
 |---|---|
 | **Play** | Select (finger or click) and Tour. Live board with the marble, route and doors, leg times, 3D twin and charts. |
 | **Setup** | Connect, board guide, orientation, map and pre-flight check, in order. |
+| **Versus** | A person against the time of the machine, on the real platform or in the simulation. |
 | **Platform** | Manual control with the 3D model: tilt, shift, turn, positions, sequences, sliders, single servos, console. |
 | **Lab** | Pre-flight check, tests, tools, settings, past runs with replay and CSV. |
 
-Keys: `Esc` STOP (all screens); Play: `Space` start, `N` next leg; Platform: arrows tilt, `WASD`
+Keys: `Esc` STOP (all screens); Play: `Space` start, `N` next leg; Versus: arrows tilt, `Space` start; Platform: arrows tilt, `WASD`
 shift, `Space` home, `X` release.
 
 ## Things to know
@@ -40,6 +41,30 @@ shift, `Space` home, `X` release.
 - Every game writes `logs/run_*.csv`, like `main.py`. Demo games are `demo_*.csv` and do not count
   for the best times.
 - If the camera stops for 0.6 s during a game, the game ends and the platform is levelled.
+
+## Versus
+
+The person chooses the tour or an entrance and an exit, where to play and the control (arrow keys or PS3
+gamepad), and tries to beat the **record** of the machine. The screen says the next door, never the route.
+
+| Where | What happens | Time to beat |
+| :--- | :--- | :--- |
+| **Simulation** | The digital twin with a simulated marble. Camera and board are not needed, and if they are connected the platform does not move. | The machine in the same simulation (`solver/ui/machine_sim.json`) |
+| **Real platform** | The person looks at the board and the camera only checks the doors. Needs the map of Setup and the port. | Best game in `logs/`, without demo games or legs ended by hand |
+
+- The clock starts after 3, 2, 1 with the marble at the first door. The legs end with the same rule as the
+  ones of the machine, in order. Going around the maze instead of through it does not count.
+- The person only tilts, up to `control.max_tilt_deg`, the same limit as the machine.
+- If the camera does not see the marble for more than 2 s the attempt is not valid.
+- "The machine has not done it yet" is shown when there is no time. Playing that challenge in **Play** adds it.
+- In the simulation, the marble of the machine can be shown as a ghost. It is off by default because it
+  gives the route away.
+- Nothing is saved: the results do not go to `logs/`.
+- The gamepad is connected to the ESP32, so it needs the board also in the simulation. `G2` makes it report
+  without moving anything.
+
+The times of the simulation come from `python tools/build_sim_records.py` (about a minute): the real game,
+with the marble of `solver/ui/demo.py`. Run it again after changing the control.
 
 ## PS3 gamepad
 
@@ -64,6 +89,7 @@ Only with the ESP32 (the Arduino UNO has no Bluetooth and answers with an error)
 | `link.py` | Serial port shared by the game (`SerialBridge`) and the manual commands; reply time. |
 | `firmware_model.py` | Servo angles of each command, same mixing as `firmware/src/stewart.cpp`. **Change both together.** |
 | `demo.py` | Simulated camera, board and marble. |
+| `versus.py`, `machine_sim.json` | Attempt of a person, and times of the machine in the simulation. |
 | `options.py`, `history.py`, `jobs.py` | Settings, past runs, tests launched from Lab. |
 | `server.py` | FastAPI: page, commands and a websocket with state and image. |
 | `web/` | The page (plain JavaScript, three.js, fonts; nothing to build). |
@@ -72,4 +98,4 @@ The 3D model is made from the CAD with `tools/build_platform_glb.py`. Stewart pl
 JorgeMDN (Thingiverse 4806642); servos, horns and rods are simplified. Third party files: three.js
 (MIT), Fraunces, Figtree and DM Mono (SIL Open Font License).
 
-Tests: `python tests/test_ui.py`.
+Tests: `python tests/test_ui.py` and `python tests/test_versus.py`.

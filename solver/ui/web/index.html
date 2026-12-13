@@ -17,6 +17,7 @@
   <div class="brand"><svg class="star" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 0c1 8 4 11 12 12-8 1-11 4-12 12-1-8-4-11-12-12 8-1 11-4 12-12"/></svg>Labyrinth <em>solver</em></div>
   <nav aria-label="Screens">
     <button data-go="play">Play</button>
+    <button data-go="versus">Versus</button>
     <button data-go="setup">Setup</button>
     <button data-go="platform">Platform</button>
     <button data-go="lab">Lab</button>
@@ -61,6 +62,47 @@
       <details class="card" data-keep="events">
         <summary>Events</summary>
         <div id="events" class="log"></div>
+      </details>
+    </div>
+  </section>
+
+  <!-- ============================================================ VERSUS -->
+  <section id="versus" class="screen">
+    <div class="side">
+      <div class="card hero" id="vs-card"><div id="vs-body"></div></div>
+      <div class="card" id="vs-options">
+        <span class="kicker">Where</span>
+        <div class="seg" id="vs-where"><button data-v="sim">Simulation</button><button data-v="real">Real platform</button></div>
+        <p class="hint" id="vs-where-text"></p>
+        <span class="kicker gap">Control</span>
+        <div class="seg" id="vs-control"><button data-v="keys">Arrow keys</button><button data-v="pad">PS3 gamepad</button></div>
+        <p class="hint" id="vs-pad-text"></p>
+        <label class="row hint" id="vs-ghost-row"><input type="checkbox" id="vs-ghost"> Show the marble of the machine (it gives the way away)</label>
+      </div>
+    </div>
+    <div class="centre">
+    <div class="card vs-top" id="vs-top">
+      <div class="vs-next" id="vs-next"></div>
+      <div class="vs-clock"><b id="vs-clock">0.0</b><small> s</small></div>
+      <div class="vs-pace"><span id="vs-gap"></span><div class="vs-bar"><i id="vs-bar"></i></div></div>
+    </div>
+    <div class="stage" id="vs-stage">
+      <div id="vs-scene"></div>
+      <div class="board" id="vs-board" hidden>
+        <canvas id="vs-img" width="640" height="661"></canvas>
+        <svg id="vs-svg" viewBox="0 0 640 661" aria-label="Doors and marble"></svg>
+      </div>
+      <div class="empty" id="vs-empty" hidden></div>
+      <div class="vs-count" id="vs-count" aria-live="assertive"></div>
+      <div class="over bl vs-stick" id="vs-stick" hidden><i></i></div>
+      <div class="pill-note" id="vs-note"></div>
+    </div>
+    </div>
+    <div class="side">
+      <div class="card"><div class="vs-score" id="vs-score"></div></div>
+      <details class="card" open data-keep="vs-legs">
+        <summary>Legs <span class="sum">you and the machine</span></summary>
+        <div id="vs-legs"></div>
       </details>
     </div>
   </section>

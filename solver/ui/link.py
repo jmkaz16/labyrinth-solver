@@ -120,6 +120,7 @@ class DemoPort:
         self._out: deque[tuple[float, bytes]] = deque()
         self._lock = threading.Lock()
         self._pad_t: float | None = None         # simulated gamepad: when it was switched on
+        self._listen = False                     # G2: it only reports
         self._pad_next = 0.0
         self._say(0.3, "# Stewart ready (PCA9685). Demo, no Arduino.")
 
@@ -170,8 +171,10 @@ class DemoPort:
     def write(self, data: bytes) -> int:
         line = data.decode("ascii").strip()
         t = time.monotonic()
-        if line != "?":                          # any other command takes the control back
-            self._pad_t = t if line == "G1" else None
+        if line in ("G1", "G2"):
+            self._pad_t, self._listen = t, line == "G2"
+        elif line == "G0" or (line != "?" and not self._listen):     # the control goes back to the PC
+            self._pad_t, self._listen = None, False
         if line == "?":
             a = self.model.at(t) or (90,) * 6
             self._say(0.012, f"# state={'STREAMING' if self.model.angles else 'IDLE'}",
@@ -215,6 +218,7 @@ class PlatformLink:
         self.replies = 0                    # manual commands answered
         self._flat = False                  # <0,0> waiting to be sent
         self.pad_on = False                 # the gamepad has the control (firmware state GAMEPAD)
+        self.listening = False              # the gamepad only reports (G2): the PC decides
         self.pad: dict | None = None        # last report of the ESP32
         self.pad_error = ""
 
@@ -230,16 +234,17 @@ class PlatformLink:
                 continue
             if line.startswith("# Stewart ready"):
                 self.ready = True
-                self.pad_on, self.pad = False, None   # the board has restarted
+                self.pad_on, self.listening, self.pad = False, False, None   # the board has restarted
             if self._waiting:
                 if line == "K":
                     self.lines.append("K")
                     self.pad_on = self._waiting[0] == "G1" or self.pad_on
+                    self.listening = self._waiting[0] == "G2" or self.listening
                     self._waiting = None
                     self.replies += 1
                     continue
                 if line.startswith("E,"):             # not "E (123) ...", the log of the ESP32
-                    if self._waiting[0] == "G1":
+                    if self._waiting[0] in ("G1", "G2"):
                         self.pad_error = line[2:]
                     self._waiting = None
             if line != "K":
@@ -249,7 +254,7 @@ class PlatformLink:
             self.ready = True               # firmware without the boot message
         if self._waiting and now > self._waiting[1]:
             self.lines.append("! no reply (timeout)")
-            if self._waiting[0] == "G1":
+            if self._waiting[0] in ("G1", "G2"):
                 self.pad_error = "no reply"
             self._waiting = None
         if self._flat and self.ready and not self._waiting and self.send_tilt(0.0, 0.0):
@@ -301,8 +306,16 @@ class PlatformLink:
         self.pad_error = ""
         self._jobs.append(("raw", ["G1" if on else "G0"]))
 
+    def listen(self, on: bool) -> None:
+        """G2: the gamepad reports and moves nothing. The frames of the PC go on as always."""
+        self.pad_error = ""
+        self._jobs = deque(j for j in self._jobs if j[1] not in (["G0"], ["G2"]))
+        self._jobs.append(("raw", ["G2" if on else "G0"]))
+
     def _gamepad_report(self, line: str) -> None:
         report = parse_gamepad(line)
+        if report and self.listening:
+            self.pad = report
         if report and self.pad_on:
             self.pad = report
             self.model.angles, self.model.units = report["servos"], report["units"]
@@ -321,10 +334,13 @@ class PlatformLink:
 
     def _send_manual(self, cmd: str, now: float) -> None:
         self.port.write((cmd + "\n").encode("ascii"))
-        if cmd != "?":
-            self.moved = cmd != "X" and not (cmd == "G0" and not self.moved)
-            self.pad_on, self.pad = False, None
-        self.model.apply(cmd, now)
+        if cmd == "G2" or (cmd == "G0" and not self.pad_on):      # nothing moves
+            self.listening, self.pad_on, self.pad = False, False, None
+        else:
+            if cmd != "?":
+                self.moved = cmd != "X" and not (cmd == "G0" and not self.moved)
+                self.pad_on, self.pad = False, None
+            self.model.apply(cmd, now)
         self.lines.append(f"> {cmd}")
         self._waiting = (cmd, now + REPLY_TIMEOUT_S)
 

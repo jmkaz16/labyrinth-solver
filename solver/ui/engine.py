@@ -20,8 +20,8 @@ import cv2
 import numpy as np
 
 import main as gm
-from ui import jobs, options
-from ui.demo import DemoCamera, demo_config
+from ui import firmware_model, jobs, options, versus
+from ui.demo import PHOTO, DemoCamera, DemoWorld, demo_config
 from ui.link import PlatformLink, list_ports
 from utils import load_config, open_camera
 from vision import ball_tracker as bt
@@ -29,7 +29,7 @@ from vision import board_guide as bg
 from vision import door_selector as ds
 from vision import homography as hg
 
-SCREENS = ("play", "setup", "platform", "lab")
+SCREENS = ("play", "versus", "setup", "platform", "lab")
 CAMERA_SILENT_S = 0.6            # without images for this long the game is stopped
 MIN_FPS = 24.0
 GUIDE_SIZE = (960, 540)          # placement view sent to the page
@@ -120,6 +120,13 @@ class Engine:
         self.marble = (False, (0.0, 0.0), (0.0, 0.0))
         self.marble_t = -1e9
 
+        self.versus: versus.Attempt | None = None         # a person against the machine
+        self.versus_pad = False
+        self._pad_start = False
+        self._world: DemoWorld | None = None
+        self.sim = versus.load_sim()
+        self.records: dict = {}
+
         self.job: jobs.Job | None = None
         self._reconnect: tuple[str | None, str | None] | None = None
         self.notes: list[dict] = []
@@ -178,7 +185,10 @@ class Engine:
 
     def _iterate(self):
         frame = None
-        if self.camera:
+        simulated = self.versus is not None and self.versus.where == "sim"
+        if simulated:                                       # the camera is not needed: faster loop
+            time.sleep(0.015)
+        elif self.camera:
             seq, frame = self.camera.wait(self._seq, 0.04)
             if seq == self._seq:
                 frame = None
@@ -198,6 +208,7 @@ class Engine:
         self._poll_job()
         if self.link.pad_error:
             text, self.link.pad_error = self.link.pad_error, ""
+            self.versus_pad = False
             if text != "Bluetooth did not start":
                 text = "it needs the ESP32 with the new firmware"
             self.note(f"Gamepad not available: {text}", "error")
@@ -206,10 +217,15 @@ class Engine:
             if self.playing:
                 self._key(gm.KEY_ESC, t)
                 self.note("No camera images: game stopped and platform levelled", "error")
+            if self.versus and not simulated and self.versus.moving:
+                self._versus_stop("No camera images")
             if self.camera.error:
                 self._drop_camera(self.camera.error)
         if frame is not None and self.camera:
             self._process(frame, t)
+        if self.versus:
+            self._step_versus(t)
+        if frame is not None or self.versus:
             self._publish(t)
         elif self.camera is None or t - self.camera.t > 0.2:
             self._publish(t)
@@ -224,6 +240,9 @@ class Engine:
                 self.game.goto(gm.END_GAME, time.monotonic(), "serial link lost")
                 self._ended(time.monotonic())
             self._set_link(PlatformLink(self.cfg, None, demo=True))
+            self.versus_pad = False
+            if self.versus and self.versus.where == "real":
+                self._versus_stop("The board was disconnected")
             if real:
                 self.note(f"Arduino disconnected ({e})", "error")
 
@@ -353,6 +372,7 @@ class Engine:
             w.place(*(self.maps["doors"]["a"] if self.game.mode == "tour" else (350, 52)))
 
     def _end_game_now(self):
+        self._versus_off()
         if self.game:
             if self.playing:
                 self._ended(time.monotonic())
@@ -361,7 +381,7 @@ class Engine:
         self.game = self.selector = self._collect = None
 
     def _need_idle(self, what: str):
-        if self.playing:
+        if self.playing or (self.versus and self.versus.moving):
             raise CommandError(f"Stop the game before {what}")
         if self.job and self.job.running:
             raise CommandError(f"Wait for the test to finish before {what}")
@@ -436,6 +456,7 @@ class Engine:
         self._end_game_now()
         self.link.close()
         self._set_link(PlatformLink(self.cfg, None, demo=True))
+        self.versus_pad = False
         if port:
             try:
                 link = PlatformLink(self.cfg, port)
@@ -453,12 +474,17 @@ class Engine:
             raise CommandError("unknown screen")
         if name == self.screen:
             return
-        if name == "platform":
+        if name in ("platform", "versus"):
             if self.playing:
                 raise CommandError("Stop the game before moving the platform by hand")
             self._end_game_now()                    # its <0,0> frames would fight the manual commands
         if "platform" in (name, self.screen):
             self.link.level()
+        if name == "versus":
+            self.records = versus.real_records(self.log_dir, gm.game_cfg(self.cfg)["tour"])
+        if self.screen == "versus":
+            self._versus_off()
+            self._versus_listen(False)
         if self.guide_on:
             self.guide_on = False
             hg.reset_homography()
@@ -547,8 +573,8 @@ class Engine:
     # ============================================================== play
     def do_new_game(self, mode):
         self._need_idle("starting another game")
-        if self.screen == "platform":
-            raise CommandError("Leave the Platform screen first")
+        if self.screen in ("platform", "versus"):
+            raise CommandError("Open the Play screen first")
         if self.maps is None or self.guide_on:
             raise CommandError("Build the map in Setup first")
         if not self.link.ready:
@@ -637,8 +663,122 @@ class Engine:
             self.job.stop()
         if self.playing:
             self._key(gm.KEY_ESC, time.monotonic())
+        if self.versus:
+            self._versus_stop("Stopped")
         self.link.level()
         self.note("Stopped: platform flat", "info")
+
+    # ============================================================== versus: a person against the machine
+    def do_versus(self, where, labels):
+        """New attempt, it waits for Start. where: "sim" or "real"."""
+        self._need_idle("starting another one")
+        if self.screen != "versus":
+            raise CommandError("Open the Versus screen first")
+        tour = list(gm.game_cfg(self.cfg)["tour"])
+        labels = [str(x) for x in labels]
+        if labels != tour and not (len(labels) == 2 and labels[0] != labels[1] and set(labels) <= set(ds.DOOR_LABELS)):
+            raise CommandError("Choose an entrance and a different exit")
+        key, world = versus.challenge_key(labels), None
+        if where == "sim":
+            maps = self.sim
+            if self._world is None:
+                self._world = DemoWorld(demo_config(self.defaults), cv2.imdecode(np.fromfile(PHOTO, np.uint8), 1))
+            world = self._world
+        elif where == "real":
+            maps = self.maps
+            if maps is None or self.guide_on:
+                raise CommandError("Build the map in Setup first")
+            if not self.link.ready:
+                raise CommandError("The board is still starting")
+            if self.link.demo and not self.demo:
+                raise CommandError("Choose the port of the platform first")
+        else:
+            raise CommandError("unknown place")
+        self._versus_off()
+        record = self._versus_records(where).get(key)
+        self.versus = versus.Attempt(labels, where, maps, self.cfg, record, world)
+        if world is None:
+            self.link.level(power=True)
+            bt.reset_tracker()
+            if self.demo:                                 # nobody else can put it there
+                self.camera.cap.world.place(*maps["doors"][labels[0]])
+        else:
+            self.image = b""
+
+    def _versus_records(self, where) -> dict:
+        """The marble of the demo is the simulated one: its records are the ones of the simulation."""
+        return self.sim["records"] if where == "sim" or self.demo else self.records
+
+    def do_versus_start(self):
+        if not self.versus:
+            raise CommandError("Choose a challenge first")
+        if why := self.versus.start(time.monotonic()):
+            raise CommandError(why)
+
+    def do_versus_input(self, x, y, n):
+        """Arrow keys: -1, 0 or 1, right and down of the board positive."""
+        if self.versus:
+            self.versus.set_keys(float(np.clip(float(x), -1, 1)), float(np.clip(float(y), -1, 1)), float(n),
+                                 time.monotonic())
+
+    def do_versus_leave(self):
+        self._versus_off()
+
+    def do_versus_pad(self, on):
+        """Gamepad instead of the keyboard. It is connected to the ESP32, also for the simulation."""
+        if on:
+            self._need_idle("changing the control")
+            if self.screen != "versus":
+                raise CommandError("Open the Versus screen first")
+            if self.link.demo and not self.demo:
+                raise CommandError("The gamepad is connected to the ESP32: choose its port first")
+            if not self.link.ready:
+                raise CommandError("The board is still starting")
+        self._versus_listen(bool(on))
+
+    def _versus_listen(self, on):
+        if on != self.versus_pad:
+            self.versus_pad = on
+            self.link.listen(on)
+
+    def _versus_stop(self, why):
+        self.versus.stop(why, time.monotonic())
+        if self.versus.where == "real":
+            self.link.level()
+
+    def _versus_off(self):
+        if self.versus:
+            self._versus_stop("Stopped")
+        self.versus = None
+
+    def _step_versus(self, t):
+        v = self.versus
+        if self.versus_pad:
+            start = v.set_stick(self.link.pad)
+            if start and not self._pad_start and v.state == versus.WAIT:
+                v.start(t)
+            self._pad_start = start
+        else:
+            v.stick = None
+        moving = v.moving
+        found, pos, _ = self.marble
+        v.step(t, pos if found and self.canvas_ok else None)
+        if v.where == "real":
+            if v.state == versus.RUN:
+                self.link.send_tilt(*v.command)
+            elif moving and not v.moving:
+                self.link.level()
+
+    def _versus_state(self, t):
+        v = self.versus
+        if not v:
+            return None
+        out = v.view(t)
+        if v.where == "sim":                                  # the digital twin, with its own delay
+            b, (x, y) = self.link.bridge, v.world.tilt
+            out["servos"] = [round(a, 1) for a in firmware_model.tilt_pose(y * b.units_per_deg_pitch,
+                                                                         x * b.units_per_deg_roll)]
+        return out
 
     # ============================================================== manual control
     def do_move(self, kind, args):
@@ -671,7 +811,7 @@ class Engine:
 
     # ============================================================== lab
     def do_option(self, key, value):
-        if self.playing:
+        if self.playing or (self.versus and self.versus.moving):
             raise CommandError("Stop the game before changing the settings")
         self.overrides[key] = options.check(key, value)
         if options.get(self.defaults, key) == self.overrides[key]:
@@ -679,7 +819,7 @@ class Engine:
         self._options_changed()
 
     def do_reset_options(self):
-        if self.playing:
+        if self.playing or (self.versus and self.versus.moving):
             raise CommandError("Stop the game before changing the settings")
         self.overrides = {}
         self._options_changed()
@@ -756,7 +896,7 @@ class Engine:
             tilt=[round(v, 2) for v in right_front],       # + right side down, + door d side down
             servos=[round(a, 1) for a in servos] if servos else None, servos_known=link.model.known,
             rtt=round(link.port.rtt_ms[-1], 2) if link.port.rtt_ms else None,
-            pad=self._pad_state(),
+            pad=self._pad_state(), versus=self._versus_state(t),
             select=self._select_state() if g and g.state == gm.SELECT else None,
             guide=self._guide_state() if self.guide_on else None,
         )
@@ -769,9 +909,15 @@ class Engine:
             self.version += 1
             self._cond.notify_all()
 
+    def _versus_lists(self):
+        if self.screen != "versus":
+            return None
+        return dict(real={k: r["total"] for k, r in self._versus_records("real").items()},
+                    sim={k: r["total"] for k, r in self.sim["records"].items()}, doors=self.sim["doors"])
+
     def _pad_state(self):
         link = self.link
-        if not link.pad_on and not link.pad_starting:
+        if not link.pad_on and not link.pad_starting and not self.versus_pad:
             return None
         p = link.pad or {}
         return dict(link=p.get("link", False), level=p.get("level", 1), buttons=p.get("buttons", []),
@@ -834,7 +980,7 @@ class Engine:
                      busy=bool(self._collect and self._collect[0] == "map")),
             placed=self.placed, board_seen=self.canvas_ok,
             oriented=self.canvas_ok and not self.guide_on and hg.orientation_confirmed(),
-            game=game, tour=gm.game_cfg(self.cfg)["tour"],
+            game=game, tour=gm.game_cfg(self.cfg)["tour"], versus=self._versus_lists(),
             options=options.describe(self.defaults, options.apply(self.defaults, self.overrides)),
             changed=len(self.overrides),
             job=self.job.state() if self.job else None, runs=self.run_count, notes=self.notes)

@@ -99,13 +99,22 @@ static void setLevel(int value) {
     Ps3.setPlayer(level);  // shown in the LEDs of the gamepad
 }
 
-bool gamepadStart(Stewart& platform) {
+static bool begin() {
     if (!begun) {
         Ps3.attach(onData);
         begun = Ps3.begin(GAMEPAD_MAC);
-        if (!begun) return false;
     }
     readPad();  // forgets the buttons pressed while it was off
+    return begun;
+}
+
+static bool isLinked(const PadData& d, uint32_t t) {
+    // signed: a packet can arrive after t was read
+    return Ps3.isConnected() && d.lastMs != 0 && (int32_t)(t - d.lastMs) < GAMEPAD_SILENT_MS;
+}
+
+bool gamepadStart(Stewart& platform) {
+    if (!begin()) return false;
     level = 1;  // always starts gentle
     released = false;
     selectMs = 0;
@@ -136,8 +145,7 @@ void gamepadUpdate(Stewart& platform) {
     updateMs = t;
 
     PadData d = readPad();
-    // signed: a packet can arrive after t was read
-    const bool linked = Ps3.isConnected() && d.lastMs != 0 && (int32_t)(t - d.lastMs) < GAMEPAD_SILENT_MS;
+    const bool linked = isLinked(d, t);
     if (!linked) {  // everything at rest: the platform goes back to flat
         d = PadData();
         sequence = nullptr;
@@ -207,6 +215,22 @@ void gamepadUpdate(Stewart& platform) {
         reportMs = t;
         report(platform, d, linked);
     }
+}
+
+bool gamepadListen() {
+    reportMs = millis();
+    return begin();
+}
+
+void gamepadListenUpdate(Stewart& platform) {
+    const uint32_t t = millis();
+    if (t - reportMs < GAMEPAD_LISTEN_MS) return;
+    reportMs = t;
+    PadData d = readPad();
+    const bool linked = isLinked(d, t);
+    if (!linked) d = PadData();
+    d.held |= d.pressed;  // a very short press is reported too
+    report(platform, d, linked);
 }
 
 #endif  // ESP32
