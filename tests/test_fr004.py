@@ -1,4 +1,4 @@
-"""FR-004 Route determination - verification tests (simulation, real maze).
+"""FR-004 Route determination - verification tests on the camera image of the real maze.
 
 System requirements and verification method:
     FR-4.001  Internal or external route                       D       no test here (demonstration)
@@ -6,7 +6,8 @@ System requirements and verification method:
     FR-4.003  Route as an ordered list of waypoints            A/T     TestFR4003
     FR-4.004  Reject invalid routes and tell the user          T       TestFR4004
 
-Board: the real maze (tests/test_fr002.real_texture). Checks reused from tests/test_astar.py.
+Board: the empty board seen by the camera (main.Camera, 10 frames averaged; needs --live).
+Checks reused from tests/test_astar.py.
     FR-4.002: astar.plan_route from every start (a, b, c) to the exit d through the maze and back
         along the return lane, N_RUNS times each. Pass: every run < MAX_PLAN_S.
     FR-4.003: the same routes: every waypoint on a free cell, consecutive waypoints are neighbours
@@ -18,8 +19,10 @@ Board: the real maze (tests/test_fr002.real_texture). Checks reused from tests/t
         board must be accepted (control).
 
 Evidence: tests/output/fr004/ (see README.md there).
-Run (from any folder): python tests/test_fr004.py -v
+Run (from any folder): python tests/test_fr004.py -v --live [--camera 1]
 """
+import argparse
+import os
 import sys
 import time
 import unittest
@@ -57,11 +60,30 @@ def routes(maps):
             [(f"{EXIT}->{s} return", maps["grid_return"], EXIT, s, False) for s in STARTS])
 
 
+_BOARD = {}
+
+
+def camera_board(cfg) -> np.ndarray:
+    """Empty board from the camera, taken once for all the FR-004 tests."""
+    if os.environ.get("FR004_LIVE") != "1":
+        raise unittest.SkipTest("needs the camera: run with --live")
+    if "img" not in _BOARD:
+        print("\n\nFR-004: empty board (no marble, no hands). Starting in 5 s...")
+        time.sleep(5)
+        cam_id = os.environ.get("FR004_CAMERA", "")
+        cam = game_main.Camera(cfg, int(cam_id) if cam_id else None)
+        try:
+            _BOARD["img"] = cam.empty_board(10)
+        finally:
+            cam.release()
+    return _BOARD["img"].copy()
+
+
 class FR004Case(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.cfg = load_config()
-        cls.board = tfr2.real_texture(cls.cfg)
+        cls.board = camera_board(cls.cfg)
         cls.maps = ta.build_maps(cls.board, cls.cfg)
         cls.letters = opening_letters(cls.maps["openings"])
 
@@ -179,4 +201,9 @@ class TestFR4004(FR004Case):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    ap = argparse.ArgumentParser(add_help=False)
+    ap.add_argument("--live", action="store_true", help="use the camera (required)")
+    ap.add_argument("--camera", default="", help="camera id (default: settings.yaml)")
+    args, rest = ap.parse_known_args()
+    os.environ.update(FR004_LIVE="1" if args.live else "0", FR004_CAMERA=args.camera)
+    unittest.main(argv=[sys.argv[0]] + rest)
