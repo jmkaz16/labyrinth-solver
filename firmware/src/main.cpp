@@ -340,6 +340,9 @@ void handleLine(char* line) {
 
 void setup() {
     serialInit(BAUD_RATE);
+#if defined(ESP32)
+    Wire.setPins(SDA_PIN, SCL_PIN);
+#endif
     Wire.begin();
     platform.init();
     Serial.println(F("# Stewart ready (PCA9685). Servos limp until the first command."));

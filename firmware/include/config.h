@@ -12,6 +12,16 @@
 
 #define BAUD_RATE 115200
 
+// ---- I2C pins ---------------------------------------------------------------
+// Arduino UNO configuration
+// #define SDA_PIN A4
+// #define SCL_PIN A5
+// ESP32 configuration
+#if defined(ESP32)
+#define SDA_PIN 21
+#define SCL_PIN 22
+#endif
+
 // ---- PCA9685 module ---------------------------------------------------------
 #define PCA9685_ADDR 0x40          // default I2C address
 #define PCA9685_OSC_HZ 27000000UL  // internal oscillator (typical value)
@@ -36,7 +46,7 @@ const int SERVO_OFFSET_US[6] = {88, 88, -88, 88, -88, -88};
 // The original MDN code never saturates: all its poses are 90 +- 45
 // (TiltForward, MoveFront, Quadrant...). With 45, tiltSmooth(+-90) reaches
 // exactly those same poses. Lower it if a rod hits something.
-#define MAX_TILT 40
+#define MAX_TILT 20
 #define DELAY_2 500    // StartupMoves pause (ms)
 #define SEQ_DELAY 200  // pause between sequence steps (ms)
 
