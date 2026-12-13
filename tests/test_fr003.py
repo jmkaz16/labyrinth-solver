@@ -3,7 +3,7 @@
 System requirements and verification method:
     FR-3.001  Colour (HSV) detection plus shape or size filter          I / A   no test here (code review;
                                                                                 detection rate in OR-001)
-    FR-3.002  Marble centre in board coordinates                        T       TestFR3002 (simulation)
+    FR-3.002  Marble centre in board coordinates                        T       TestFR3002Live (camera)
     FR-3.003  Tracking between frames with noise filtering              T       TestFR3003 (camera only)
 
 FR-3.002 (simulation): the real maze (photo rectified, tests/test_fr002.real_texture) as the board
@@ -20,11 +20,16 @@ FR-3.003 (camera): marble at rest on the level board for N seconds. Standard dev
     (track_ball output). Pass: filtered std <= MAX_STATIC_STD_MM and not higher than without filter.
     Skipped unless --live.
 
+FR-3.002 with the camera (--live, TestFR3002Live): platform level, real marble. N_TARGETS targets
+    spread over the corridors are shown one by one (yellow ring = marble outline): put the marble
+    inside the ring and press SPACE. Its estimated centre (track_ball, mean of 10 frames) is compared
+    with the target. The error includes how well the marble is placed by hand.
+    The simulation (TestFR3002, 3D marble and tilt) is kept as a class but not run by default.
+
 Evidence: tests/output/fr003/ (see README.md there).
 
 Run (from any folder):
-    python tests/test_fr003.py -v                         # FR-3.002 (FR-3.003 skipped)
-    python tests/test_fr003.py -v --live                  # also FR-3.003 with the camera
+    python tests/test_fr003.py -v --live                  # FR-3.002 and FR-3.003 with the camera
     python tests/test_fr003.py -v --live --camera 1 --seconds 20
 """
 import argparse
@@ -205,10 +210,12 @@ def draw_positions(r) -> np.ndarray:
 
 
 class TestFR3002(unittest.TestCase):
-    """FR-3.002 Position estimation: the marble centre in board coordinates."""
+    """FR-3.002 Position estimation in simulation (not run by default: FR003_SIM=1 to run it)."""
 
     @classmethod
     def setUpClass(cls):
+        if os.environ.get("FR003_SIM") != "1":
+            raise unittest.SkipTest("simulation not run by default (set FR003_SIM=1)")
         cls.cfg = load_config()
         cls.cfg["homography"]["corner_rotation"] = 0
         cls.cfg["tracker"]["parallax_correction"] = True
@@ -332,6 +339,93 @@ class TestFR3003(unittest.TestCase):
 
     def test_filter_reduces_noise(self):
         self.assertLessEqual(self.res["std_filt"], self.res["std_raw"])
+
+
+# =========================================================================== FR-3.002 (camera)
+N_TARGETS = 9
+WINDOW = "FR-3.002 live"
+
+
+def wait_space(cam, text, target=None, r=None) -> str:
+    """Live rectified board with the target ring until SPACE / s / q."""
+    while True:
+        canvas = cam.canvas()
+        img = canvas.copy() if canvas is not None else np.zeros((661, 640, 3), np.uint8)
+        if target is not None:
+            cv2.circle(img, tuple(int(v) for v in target), int(r), (0, 220, 255), 2, cv2.LINE_AA)
+            cv2.drawMarker(img, tuple(int(v) for v in target), (0, 220, 255), cv2.MARKER_CROSS, 12, 1)
+        for i, line in enumerate((text, "SPACE ok   s skip   q quit")):
+            cv2.putText(img, line, (8, 22 + 24 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4)
+            cv2.putText(img, line, (8, 22 + 24 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
+        cv2.imshow(WINDOW, img)
+        key = cv2.waitKey(1) & 0xFF
+        if key in (ord(" "), ord("s"), ord("q")):
+            return chr(key)
+
+
+class TestFR3002Live(unittest.TestCase):
+    """FR-3.002 with the camera: estimated centre of the real marble vs on-screen targets."""
+
+    @classmethod
+    def setUpClass(cls):
+        if os.environ.get("FR003_LIVE") != "1":
+            raise unittest.SkipTest("camera test: run with --live")
+        import main as game_main
+        cfg = load_config()
+        cam_id = os.environ.get("FR003_CAMERA", "")
+        cam = game_main.Camera(cfg, int(cam_id) if cam_id else None)
+        r_px = float(cfg["board"]["ball_radius_px"])
+        ppm = tfr2.px_per_mm(cfg)
+        positions, est = [], []
+        try:
+            hg.reset_homography()
+            if wait_space(cam, "Empty board, platform level: SPACE") == "q":
+                raise unittest.SkipTest("cancelled")
+            board = cam.empty_board(10)
+            cand = marble_positions(cfg, board)
+            targets = [cand[i] for i in np.linspace(0, len(cand) - 1, min(N_TARGETS, len(cand))).astype(int)]
+            for k, p in enumerate(targets):
+                key = wait_space(cam, f"Marble inside the ring ({k + 1}/{len(targets)})", p, r_px)
+                if key == "q":
+                    break
+                if key == "s":
+                    continue
+                bt.reset_tracker()
+                got = []
+                for f in range(20):
+                    c = cam.canvas()
+                    if c is None:
+                        continue
+                    found, pos, _ = bt.track_ball(c, None, cfg)
+                    if found and f >= 10:
+                        got.append(pos)
+                positions.append(p)
+                est.append(tuple(np.mean(got, axis=0)) if got else None)
+                e = "not found" if not got else f"{np.hypot(*(np.subtract(est[-1], p))) / ppm:.2f} mm"
+                print(f"  target {k + 1}: {e}")
+        finally:
+            cam.release()
+            cv2.destroyAllWindows()
+        if not positions:
+            raise unittest.SkipTest("no targets measured")
+        err = np.array([np.hypot(*(np.subtract(q, p))) / ppm if q else np.inf for p, q in zip(positions, est)])
+        fin = err[np.isfinite(err)]
+        cls.res = {"warped": board, "positions": positions, "est": est, "err": err,
+                   "found": len(fin), "mean": float(fin.mean()) if len(fin) else np.inf, "max": float(err.max())}
+        r = cls.res
+        ok = r["mean"] <= MEAN_POS_ERR_MM and r["max"] <= MAX_POS_ERR_MM
+        print(f"FR-3.002 live: {r['found']}/{len(positions)} found, mean {r['mean']:.2f} mm, max {r['max']:.2f} mm "
+              f"(limits {MEAN_POS_ERR_MM} / {MAX_POS_ERR_MM} mm)")
+        save_grid("fr3002_position_live", [header(draw_positions(r), f"camera: mean {r['mean']:.2f}, max {r['max']:.2f} mm", ok)],
+                  cols=1, scale=0.8, title="FR-3.002 live - real marble on the targets\n"
+                                           "green ring: target, magenta: estimated centre, line: error x10")
+
+    def test_marble_found(self):
+        self.assertEqual(self.res["found"], len(self.res["positions"]))
+
+    def test_centre_error(self):
+        self.assertLessEqual(self.res["mean"], MEAN_POS_ERR_MM, f"mean {self.res['mean']:.2f} mm")
+        self.assertLessEqual(self.res["max"], MAX_POS_ERR_MM, f"max {self.res['max']:.2f} mm")
 
 
 if __name__ == "__main__":
