@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Labyrinth solver</title>
+<meta name="description" content="A robot that takes a marble through a tilting maze using one camera and classical computer vision. Student project at ETSII-UPM, Madrid.">
+<meta property="og:title" content="Labyrinth solver">
+<meta property="og:description" content="A robot that takes a marble through a tilting maze using one camera and classical computer vision.">
+<meta property="og:url" content="https://jmkaz16.github.io/labyrinth-solver/">
+<meta property="og:image" content="https://jmkaz16.github.io/labyrinth-solver/assets/hero.jpg">
+<meta name="theme-color" content="#F5D8D0">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23D2301E'/%3E%3Cpath d='M7 8h18v16H13M7 24V14h11' fill='none' stroke='%23FFFBF6' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<a class="skip" href="#real">Skip to the project</a>
+
+<header class="top">
+  <a class="brand" href="#top">Labyrinth <i>solver</i></a>
+  <nav aria-label="Sections">
+    <a href="#how">How it works</a><a href="#machine">Machine</a><a href="#interface">Interface</a><a href="#results">Results</a><a href="#team">Team</a>
+  </nav>
+  <a class="btn small" href="https://github.com/jmkaz16/labyrinth-solver">GitHub</a>
+</header>
+
+<main id="top">
+<section class="hero">
+  <div class="intro">
+    <h1>Labyrinth <i>solver</i></h1>
+    <p>A robot that takes a marble through a maze by tilting it. One camera looks down, six servos move the board, and the software in between uses classical computer vision, with no neural networks.</p>
+    <div class="row">
+      <button class="btn" id="take" disabled>Take over the marble</button>
+      <button class="btn quiet" id="back" hidden>Back to the replay</button>
+    </div>
+    <p class="course">Computer Vision project by six students of the MSc in Automation and Robotics at ETSII-UPM, Madrid.</p>
+  </div>
+  <div id="stage">
+    <img src="assets/hero.jpg" alt="3D model of the platform: a red and white maze held by six rods over a red base">
+    <div id="count" aria-hidden="true"></div>
+    <div class="hud"><span><b id="clock">0.0</b> s</span><span id="status" role="status">Loading the 3D model</span></div>
+  </div>
+</section>
+
+<section id="real" class="real wrap">
+  <figure class="walled">
+    <video src="assets/run.mp4" poster="assets/run.jpg" width="854" height="480" muted loop playsinline controls preload="none" data-auto aria-label="The real platform tilts and the green marble goes through the maze until the exit"></video>
+  </figure>
+  <div>
+    <h2>The real one, in one take</h2>
+    <p>The marble goes in by door a and comes out by door d without anyone touching it. It takes about 13 seconds.</p>
+    <p>The hard part is that the marble does not obey at once. It sticks on a nearly flat floor, then runs too fast, and everything the camera sees is already 0.17 seconds old.</p>
+  </div>
+</section>
+
+<svg class="wall" viewBox="0 0 1200 70" aria-hidden="true"><path d="M8 12H770V58M900 58V12H1192"/></svg>
+
+<section id="how" class="how wrap">
+  <div class="steps">
+    <h2>From a photo to a tilt</h2>
+    <ol>
+      <li><button data-step="0" aria-pressed="true"><b>See</b><span>A fixed USB camera takes 30 images per second from 24 cm above. The board moves with every tilt, so its four red corners are found again in each image.</span></button></li>
+      <li><button data-step="1" aria-pressed="false"><b>Straighten</b><span>The corners give a homography, which turns the photo into a flat plan of the board where 2.69 pixels are 1 mm. The maze needs no printed markers.</span></button></li>
+      <li><button data-step="2" aria-pressed="false"><b>Plan</b><span>Before the game, the red walls become a grid of free and blocked cells. A* finds the route in about 10 ms, and looks for another one if the marble strays.</span></button></li>
+      <li><button data-step="3" aria-pressed="false"><b>Tilt</b><span>An LQR controller compares the marble with the route and chooses the tilt, never more than 5°. The green line is a real run of 10.9 seconds, and the arrows are the tilts it sent.</span></button></li>
+    </ol>
+  </div>
+  <div class="view" id="view" data-step="0" role="img" aria-label="The same board in four steps: camera image, straightened board, map with the route, and tilts of a real run">
+    <div class="plane">
+      <img id="photo" src="assets/see.jpg" alt="" width="960" height="540">
+      <svg id="marks" viewBox="0 0 640 661" aria-hidden="true"><polygon id="quad"/><g id="dots"></g></svg>
+      <svg class="s2" viewBox="0 0 640 661" aria-hidden="true"><path class="blocked" fill-rule="evenodd" d="M79 78H620V582H79ZM120 75L120 99L119 100L115 100L115 104L114 105L110 105L110 424L114 424L115 425L115 549L149 549L149 545L145 545L144 544L144 540L140 540L139 539L139 535L135 535L134 534L134 340L130 340L129 339L129 335L120 335L119 334L119 325L115 325L114 324L114 300L115 299L119 299L119 295L120 294L124 294L124 290L125 289L174 289L175 290L175 294L179 294L180 295L180 299L184 299L185 300L185 324L189 324L190 325L190 334L189 335L185 335L185 369L189 369L190 370L190 379L189 380L185 380L185 409L189 409L190 410L190 499L194 499L195 500L195 504L199 504L200 505L200 539L199 540L195 540L195 544L194 545L185 545L185 549L209 549L209 400L210 399L214 399L214 395L215 394L219 394L219 390L220 389L234 389L234 385L235 384L239 384L240 385L240 389L254 389L255 390L255 394L259 394L260 395L260 399L264 399L265 400L265 479L454 479L455 480L455 484L464 484L465 485L465 489L469 489L470 490L470 499L474 499L475 500L475 514L474 515L470 515L470 524L469 525L465 525L465 529L464 530L460 530L460 534L459 535L265 535L265 549L334 549L335 550L335 554L339 554L340 555L340 559L344 559L345 560L345 564L349 564L350 565L350 584L369 584L369 560L370 559L374 559L374 555L375 554L379 554L379 550L380 549L484 549L484 470L300 470L299 469L299 465L285 465L284 464L284 460L280 460L279 459L279 425L280 424L284 424L284 420L285 419L289 419L289 415L290 414L529 414L530 415L530 419L534 419L535 420L535 424L539 424L540 425L540 549L584 549L584 545L585 544L589 544L589 540L585 540L584 539L584 470L585 469L589 469L589 465L570 465L569 464L569 460L565 460L564 459L564 450L560 450L559 449L559 430L560 429L564 429L564 425L565 424L569 424L569 420L570 419L574 419L574 415L575 414L589 414L589 330L585 330L584 329L584 315L585 314L589 314L589 295L585 295L584 294L584 225L580 225L579 224L579 220L565 220L564 219L564 215L560 215L559 214L559 210L555 210L554 209L554 180L555 179L559 179L559 175L560 174L564 174L564 170L565 169L584 169L584 150L565 150L564 149L564 145L560 145L559 144L559 135L555 135L554 134L554 75L540 75L540 274L559 274L560 275L560 279L564 279L565 280L565 284L569 284L570 285L570 289L574 289L575 290L575 314L574 315L570 315L570 324L569 325L560 325L560 329L559 330L500 330L499 329L499 325L495 325L494 324L494 320L490 320L489 319L489 190L485 190L484 189L484 180L485 179L489 179L489 145L485 145L484 144L484 135L485 134L489 134L489 125L485 125L484 124L484 115L485 114L489 114L489 110L405 110L405 154L404 155L400 155L400 169L399 170L395 170L395 174L394 175L390 175L390 179L389 180L380 180L380 184L379 185L300 185L299 184L299 180L290 180L289 179L289 175L285 175L284 174L284 170L280 170L279 169L279 145L280 144L284 144L284 140L285 139L289 139L289 135L290 134L294 134L294 130L295 129L349 129L349 75L335 75L335 94L334 95L330 95L330 104L329 105L325 105L325 109L324 110L200 110L200 249L199 250L195 250L195 259L194 260L190 260L190 264L189 265L185 265L185 269L184 270L155 270L154 269L154 265L150 265L149 264L149 260L145 260L144 259L144 105L140 105L139 104L139 95L135 95L134 94L134 75ZM434 125L435 124L459 124L460 125L460 129L464 129L465 130L465 134L469 134L470 135L470 139L474 139L475 140L475 344L514 344L515 345L515 349L524 349L525 350L525 354L529 354L530 355L530 359L534 359L535 360L535 384L534 385L530 385L530 389L529 390L525 390L525 394L524 395L520 395L520 399L519 400L290 400L289 399L289 395L285 395L284 394L284 390L280 390L279 389L279 355L280 354L284 354L284 350L285 349L299 349L299 345L300 344L314 344L315 345L315 349L334 349L334 345L335 344L419 344L419 140L420 139L424 139L424 130L425 129L434 129ZM224 115L225 114L254 114L255 115L255 119L259 119L260 120L260 124L264 124L265 125L265 199L394 199L395 200L395 204L399 204L400 205L400 214L404 214L405 215L405 249L404 250L400 250L400 254L399 255L395 255L395 259L394 260L390 260L390 264L389 265L365 265L364 264L364 260L360 260L359 259L359 255L355 255L354 254L354 250L280 250L280 279L389 279L390 280L390 284L399 284L400 285L400 294L404 294L405 295L405 319L404 320L400 320L400 324L399 325L395 325L395 329L394 330L380 330L380 334L379 335L265 335L265 349L264 350L260 350L260 354L259 355L250 355L250 359L249 360L230 360L229 359L229 355L220 355L219 354L219 350L215 350L214 349L214 190L210 190L209 189L209 170L210 169L214 169L214 145L210 145L209 144L209 135L210 134L214 134L214 125L215 124L219 124L219 120L220 119L224 119Z"/><path class="route" d="M127 82L127 87L127 92L127 97L127 102L127 107L127 112L127 117L127 122L127 127L127 132L127 137L127 142L127 147L127 152L127 157L127 162L127 167L127 172L127 177L127 182L127 187L127 192L127 197L127 202L127 207L127 212L127 217L127 222L127 227L127 232L127 237L127 242L127 247L127 252L127 257L132 262L137 267L142 272L147 277L152 277L157 277L162 277L167 277L172 277L177 282L182 287L187 292L192 297L197 302L197 307L197 312L202 317L202 322L202 327L202 332L202 337L202 342L202 347L202 352L202 357L207 362L212 367L217 372L222 372L227 372L232 372L237 372L242 372L247 372L252 377L257 382L262 387L267 392L272 397L272 402L272 407L272 412L272 417L272 422L272 427L272 432L272 437L272 442L272 447L272 452L272 457L277 462L282 467L287 472L292 472L297 472L302 472L307 472L312 472L317 472L322 472L327 472L332 472L337 472L342 472L347 472L352 472L357 472L362 472L367 472L372 472L377 472L382 472L387 472L392 472L397 472L402 472L407 472L412 472L417 472L422 472L427 472L432 472L437 472L442 472L447 472L452 472L457 477L462 477L467 482L472 487L477 492L477 497L477 502L477 507L477 512L477 517L477 522L472 527L467 532L462 537L457 542L452 542L447 542L442 542L437 542L432 542L427 542L422 542L417 542L412 542L407 542L402 542L397 542L392 542L387 542L382 542L377 547L372 552L367 557L362 562L362 567L362 572L357 577"/></svg>
+      <svg class="s3" viewBox="0 0 640 661" aria-hidden="true"><path class="went" d="M134.8 55.6L133.8 53.5L133.1 52.3L134 52.6L134 55L135.1 58.7L136.9 63.3L132.2 65.2L122.8 68.9L125.7 68.3L128.7 68.8L134.4 64.2L133.9 56.5L133 54.6L127.3 61.8L121.9 73.3L127.7 85.6L133.5 97.8L133.2 111.8L130.3 127.2L123.9 144L113.1 162.1L110.6 181.4L119.3 195.5L131.1 210.7L139.9 223.6L130.2 234.7L112.6 250.4L112.5 264.9L121.3 278.7L139.7 283.9L166.6 275L193.6 284.5L211.7 300L204.6 318.5L187.9 340.9L187.3 363.3L196.9 379.3L216.1 387.9L239 377.1L261.6 360.5L276 347.3L280.1 342L280.4 344.3L277.2 354.3L270 372.5L269 391.5L272.4 409.7L276.9 426.1L267.1 429.6L264 430.4L264.5 435.5L267.8 443.9L276.6 456.5L282.5 474.8L284.5 477.5L284.2 470.4L283.3 465.9L284.4 466.2L289.2 472.2L298.7 481L310.1 480.3L318.2 482.5L328.1 481.9L335.8 481.6L345.5 481.3L354.8 481.5L366.1 481.2L378.8 481.3L396.4 481.3L413.5 481.5L434.5 481.3L453.4 481.2L473.5 481.8L487.1 486.5L477.9 493.8L476 500.7L480.8 507.5L484.8 516.3L484.4 528.8L485.4 543.3L483.5 546.9L481.3 536.8L480.5 529.5L480.3 527.4L485.1 529.6L487.4 539.4L485.1 548.9L477 543.7L472.7 540L467.4 539.5L464.5 543.7L462.7 550.4L466.8 546.1L465.5 542.7L464.4 545.7L464 546L462.8 543.5L458.7 542.5L456.6 540.1L450.8 540L439.6 543L428.3 548.9L414.9 549.8L402.3 549.7L388.7 550.5L373.9 552.7L360.1 560.4L350.2 571.7"/><g class="arrows"><path d="M134 55L129 80M135 74L129 80L125 72"/><path d="M122 70L137 98M138 89L137 98L129 93"/><path d="M134 54L133 102M138 95L133 102L128 95"/><path d="M134 98L110 116M119 116L110 116L113 108"/><path d="M110 169L131 172M124 166L131 172L123 176"/><path d="M134 231L132 242M138 236L132 242L129 234"/><path d="M140 284L106 285M113 290L106 285L113 280"/><path d="M200 326L215 305M207 308L215 305L215 314"/><path d="M231 382L184 398M193 400L184 398L190 391"/><path d="M280 344L278 366M284 359L278 366L274 358"/><path d="M275 417L256 403M259 411L256 403L265 403"/><path d="M266 441L264 452M270 446L264 452L260 444"/><path d="M284 470L290 495M293 487L290 495L283 489"/><path d="M303 481L294 466M293 475L294 466L302 470"/><path d="M370 481L363 487M372 486L363 487L366 478"/><path d="M447 481L413 494M421 496L413 494L418 487"/><path d="M476 501L490 498M481 494L490 498L484 504"/><path d="M484 550L469 521M468 530L469 521L477 525"/><path d="M483 528L450 545M459 546L450 545L455 537"/><path d="M473 540L457 565M466 561L457 565L457 556"/><path d="M466 544L425 556M433 559L425 556L430 549"/><path d="M460 543L402 553M410 557L402 553L408 547"/><path d="M428 549L398 542M404 548L398 542L406 538"/><path d="M368 555L360 563M369 561L360 563L362 554"/></g></svg>
+    </div>
+  </div>
+</section>
+
+<section id="machine" class="machine">
+  <div class="wrap text">
+      <div>
+      <h2>Six servos under a printed maze</h2>
+      <p>A Stewart platform can move in six directions. The marble only needs two of them, so every command is a forward and a sideways tilt shared between the six rods.</p>
+      </div>
+      <dl>
+        <div><dt>Platform</dt><dd>Six MG996R servos, printed parts</dd></div>
+        <div><dt>Electronics</dt><dd>ESP32 and PCA9685 servo driver</dd></div>
+        <div><dt>Maze</dt><dd>Our own design, 223 × 231 mm, with 20 mm corridors</dd></div>
+        <div><dt>Marble</dt><dd>Green, 16 mm across</dd></div>
+        <div><dt>If the link is cut</dt><dd>The board goes flat by itself in under half a second</dd></div>
+      </dl>
+  </div>
+  <div class="photos">
+    <img class="servos" src="assets/servos.jpg" width="1500" height="1274" loading="lazy" alt="Six black servos mounted in a ring on a white printed base, during assembly">
+    <img class="held" src="assets/platform.jpg" width="1300" height="1482" loading="lazy" alt="The assembled platform, held in two hands: a plate on six metal rods">
+  </div>
+</section>
+
+<section id="interface" class="gui wrap">
+  <div class="head">
+    <h2>Run it, race it, replay it</h2>
+    <p>The interface helps to place the board, plays the games, moves the platform by hand or with a PS3 controller, and keeps every run. In Versus, a person tries to beat the machine.</p>
+  </div>
+  <figure>
+    <video src="assets/interface.mp4" poster="assets/interface.jpg" width="1600" height="900" muted playsinline controls preload="none" aria-label="Tour of the interface: setup, a real game, a simulated race, manual control and past runs"></video>
+    <figcaption>58 seconds, recorded with the real camera and platform connected. The Versus race is in simulation, with a script pressing the arrow keys.</figcaption>
+  </figure>
+</section>
+
+<section id="results" class="results">
+  <div class="wrap">
+    <h2>28 of 28 crossings reached the exit</h2>
+    <p class="lead">Each marble is one crossing on the real platform on 13 December, placed by the seconds it took to reach door d.</p>
+    <div id="chart" role="img" aria-label="Seconds to reach door d. From door a, 9 crossings between 10.9 and 26.1. From door b, 10 crossings between 14.9 and 111.3. From door c, 9 crossings between 19.4 and 31.4."></div>
+    <div class="facts">
+      <p><b>59,229 of 59,230</b> images with the marble found</p>
+      <p><b>30 times a second</b> from the image to a new tilt</p>
+      <p><b>7.4 ms</b> for a command to reach the board and be confirmed</p>
+    </div>
+    <div class="limits">
+      <h3>What these numbers leave out</h3>
+      <p>The count starts at our first complete tour, so earlier tuning runs are not in it. Most crossings belong to longer tours, and we changed settings between them: only four used the final ones. We still have to check the marble position against a ruler, and the tilt against an inclinometer.</p>
+    </div>
+  </div>
+</section>
+
+<section id="team" class="team wrap">
+  <img src="assets/lab.jpg" width="1599" height="899" loading="lazy" alt="Two members of the team look at the platform on a table, with laptops and a whiteboard full of diagrams">
+  <div>
+    <h2>Team</h2>
+    <ul>
+      <li><a href="https://github.com/keta-mc">Catalina Morán</a><span>Project management</span></li>
+      <li><a href="https://github.com/luisgetino03">Luis Gómez</a><span>Integration, vision</span></li>
+      <li><a href="https://github.com/belencorvillo">Belén Corvillo</a><span>Integration, robotics</span></li>
+      <li><a href="https://github.com/jmkaz16">Juan Martínez</a><span>Documentation</span></li>
+      <li><a href="https://github.com/acastrog-13">Alejandro Castro</a><span>Programming</span></li>
+      <li><a href="https://github.com/martabarrosoinfante">Marta Barroso</a><span>Validation and testing</span></li>
+    </ul>
+  </div>
+</section>
+</main>
+
+<svg class="wall" viewBox="0 0 1200 70" aria-hidden="true"><path d="M8 12H300V58M430 58V12H1192"/></svg>
+
+<footer class="wrap">
+  <div>
+    <h2>The code is on GitHub</h2>
+    <p>It also runs without a camera or a board: <code>python solver/gui.py --demo</code></p>
+    <div class="row"><a class="btn" href="https://github.com/jmkaz16/labyrinth-solver">See the repository</a><a class="btn quiet" href="https://github.com/jmkaz16/labyrinth-solver/blob/devel/docs/architecture.md">Read the architecture</a></div>
+  </div>
+  <p class="credits">The platform is the <a href="https://www.thingiverse.com/thing:4806642">6DOF Stewart Platform [MDN.SP]</a> by JorgeMDN, <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. The 3D model on this page combines its parts, recoloured, with our maze, and has the same licence. Fonts: Fraunces and Figtree. 3D: three.js.</p>
+</footer>
+
+<script>window.LEGS = {"a": [10.9, 16.4, 14.4, 20.8, 14.2, 26.1, 20.8, 20.7, 19.8], "b": [25.9, 19.8, 75.0, 26.1, 19.2, 21.7, 14.9, 111.3, 37.4, 23.7], "c": [19.9, 28.9, 23.9, 20.3, 24.4, 19.4, 25.2, 24.0, 31.4]}; window.CORNERS = [[619.5, 457.4], [237.4, 422.6], [262.5, 62.6], [655.7, 93.3]];</script>
+<script src="assets/page.js" defer></script>
+<script src="assets/hero.js" defer></script>
+</body>
+</html>
