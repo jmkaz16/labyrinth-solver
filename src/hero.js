@@ -177,8 +177,9 @@ function go(next, now) {
   stage.classList.toggle("playing", next !== "replay"); count.textContent = "";
   trail.visible = next === "replay"; ghost.visible = next !== "replay"; back.hidden = next === "replay";
   take.textContent = { replay: "Take over the marble", count: "Start again", run: "Start again", end: "Try again" }[next];
+  keepAwake(next === "count" && !!down);
   if (next === "replay") { say(REPLAY); marble = null; }
-  if (next === "count") { marble = new Marble(DATA.doors.a); say(matchMedia("(pointer: coarse)").matches ? "Drag on the board to tilt it. Reach door d before the blue marble, the machine." : "Tilt with the cursor or the arrow keys. Reach door d before the blue marble, the machine."); }
+  if (next === "count") { marble = new Marble(DATA.doors.a); level = null; say(down ? "Hold your device still, then tilt it. Reach door d before the blue marble, the machine." : touch ? "Drag on the board to tilt it. Reach door d before the blue marble, the machine." : "Tilt with the cursor or the arrow keys. Reach door d before the blue marble, the machine."); }
 }
 let last = 0;
 function frame(now) {
@@ -195,6 +196,7 @@ function frame(now) {
     if (mode === "count") { count.textContent = Math.ceil(3 - t) || ""; clock.textContent = "0.0"; if (t >= 3) { mode = "run"; t0 = now; count.textContent = ""; } }
     if (mode === "run") {
       if (keys.size) want = [...keys].reduce((a, k) => [a[0] + ARROWS[k][0] * MAX_DEG, a[1] + ARROWS[k][1] * MAX_DEG], [0, 0]);
+      else if (down && !dragging) want = deviceTilt();
       for (const i of [0, 1]) { const rate = (keys.size && want[i] * cmd[i] >= 0 && Math.abs(want[i]) > Math.abs(cmd[i]) ? KEY_RATE : RELEASE_RATE) * dt; cmd[i] += clamp(want[i] - cmd[i], -rate, rate); }
       marble.step(dt, cmd); clock.textContent = t.toFixed(1); tilt = cmd;
       if (Math.hypot(marble.p[0] - DATA.doors.d[0], marble.p[1] - DATA.doors.d[1]) < 26) {
@@ -225,7 +227,41 @@ addEventListener("keydown", (e) => {
 });
 addEventListener("keyup", (e) => { if (keys.delete(e.key) && !keys.size) want = [0, 0]; });
 addEventListener("blur", () => { keys.clear(); want = [0, 0]; });
-take.onclick = () => { go("count", performance.now()); take.blur(); if (stage.getBoundingClientRect().bottom > innerHeight || stage.getBoundingClientRect().top < 0) stage.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" }); };
+
+// Phones and tablets: tilting the device tilts the board. Dragging still works, and is all there is without a sensor.
+const touch = matchMedia("(pointer: coarse)").matches, FULL_TILT = 16;   // degrees of the device that give MAX_DEG
+let down = null, level = null, levelFrom = 0, lock = null;   // gravity seen by the device: now, and when the run started
+const turned = () => screen.orientation?.angle ?? window.orientation ?? 0;
+function onTilt(e) {
+  if (e.beta === null || e.gamma === null) return;
+  const b = rad(e.beta), g = rad(e.gamma);
+  down = new THREE.Vector3(Math.cos(b) * Math.sin(g), -Math.sin(b), -Math.cos(b) * Math.cos(g));
+}
+/** Tilt since the run started, as a command for the board: right and down on the screen. */
+function deviceTilt() {
+  if (!level && performance.now() < levelFrom) return [0, 0];
+  level ??= down.clone();
+  const d = down.clone().applyQuaternion(new THREE.Quaternion().setFromUnitVectors(level, new THREE.Vector3(0, 0, -1)));
+  const a = rad(turned()), v = [d.x * Math.cos(a) - d.y * Math.sin(a), -d.x * Math.sin(a) - d.y * Math.cos(a)].map((x) => Math.asin(clamp(x, -1, 1)) / rad(1) / FULL_TILT);
+  const n = Math.max(1, Math.hypot(...v));
+  return v.map((x) => x / n * MAX_DEG);
+}
+/** Starts the sensor. iOS asks the visitor first, and only right after a tap. */
+async function askForTilt() {
+  if (!touch || down || !window.DeviceOrientationEvent) return;
+  try { if (DeviceOrientationEvent.requestPermission && await DeviceOrientationEvent.requestPermission() !== "granted") return; } catch { return; }
+  addEventListener("deviceorientation", onTilt);
+  for (let i = 0; i < 10 && !down; i++) await new Promise((ok) => setTimeout(ok, 50));
+}
+/** A run played by tilting has no touches, so the screen could switch off in the middle. */
+function keepAwake(on) {
+  const old = lock; lock = null; old?.then((l) => l?.release());
+  if (on) lock = navigator.wakeLock?.request("screen").catch(() => null);
+}
+const relevel = () => { level = null; levelFrom = performance.now() + 400; };   // the hand is still moving
+addEventListener("orientationchange", relevel); screen.orientation?.addEventListener?.("change", relevel); document.addEventListener("visibilitychange", relevel);
+
+take.onclick = async () => { take.disabled = true; await askForTilt(); take.disabled = false; go("count", performance.now()); take.blur(); if (stage.getBoundingClientRect().bottom > innerHeight || stage.getBoundingClientRect().top < 0) stage.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" }); };
 back.onclick = () => go("replay", performance.now());
 
 // ---------------------------------------------------------------- start
@@ -233,5 +269,5 @@ document.fonts.load("600 78px Fraunces").catch(() => {}).then(() => new GLTFLoad
   attach(g.scene); stage.append(renderer.domElement); resize(); new ResizeObserver(resize).observe(stage);
   new IntersectionObserver((e) => { visible = e[0].isIntersecting; }).observe(stage);
   stage.classList.add("ready"); take.disabled = false; last = performance.now(); go("replay", last); requestAnimationFrame(frame);
-  window.labyrinth = { get state() { return { mode, p: marble?.p, v: marble?.v, result }; } };
+  window.labyrinth = { get state() { return { mode, p: marble?.p, v: marble?.v, tilt: cmd, result }; } };
 });
